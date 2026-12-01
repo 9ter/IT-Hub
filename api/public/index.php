@@ -147,6 +147,7 @@ $r->post('/admin/tickets/{id}/approval/resend', function (int $id) {
 $r->post('/admin/tickets/{id}/completion-approval', fn(int $id) => completion_request($id,request_body(),require_admin()));
 $r->post('/admin/tickets/{id}/it-signature', fn(int $id) => it_ticket_sign($id,require_admin()));
 $r->post('/admin/tickets/{id}/receipt-signature', fn(int $id) => receipt_ticket_sign($id,request_body(),require_admin()));
+$r->post('/admin/tickets/{id}/manager-approval', fn(int $id) => email_manager_request($id,request_body(),require_admin()));
 $r->post('/admin/tickets/{id}/purchase-signature', fn(int $id) => purchase_signature_request($id,request_body(),require_admin()));
 $r->get('/admin/employees', function () { require_admin(); return employee_list(); });
 $r->post('/admin/employees/sync', function () { require_admin(); return employee_sync(); });

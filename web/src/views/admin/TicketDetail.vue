@@ -28,6 +28,21 @@ const saving = ref(false)
 const photoOpen = ref(false)
 const sendingApproval = ref(false)
 const approvers = ref<Approver[]>([])
+const selectedManager = ref<number | ''>('')
+const sendingManager = ref(false)
+/** FM-IT-009 ผู้จัดการฝ่าย: optional, any time before rejection/cancel (also after done); never gates the status. */
+async function requestManager() {
+  if (sendingManager.value || !selectedManager.value) return
+  sendingManager.value = true
+  try {
+    const t = await api.post<Ticket>(`/admin/tickets/${props.id}/manager-approval`, { approver_id: selectedManager.value })
+    ticket.value = t
+    const a = t.email_manager_approval
+    if (a?.mail_status === 'failed') toast(a.mail_error || 'บันทึกแล้ว แต่ส่งอีเมลไม่สำเร็จ', 'error')
+    else toast('ส่งอีเมลขอลายเซ็นผู้จัดการฝ่ายแล้ว')
+  } catch (e) { if (e instanceof ApiError) errors.value = e.errors; toast((e as Error).message, 'error') }
+  finally { sendingManager.value = false }
+}
 const selectedApprover = ref<number | ''>('')
 const selectedCompletionApprover = ref<number | ''>('')
 const selectedMdApprover = ref<number | ''>('')
@@ -426,6 +441,32 @@ const signatures = computed(() =>
             <SignatureImage v-if="ticket.approval.signature_data" :src="ticket.approval.signature_data" alt="ลายเซ็นผู้อนุมัติ" class="bg-white rounded h-24 max-w-full object-contain" />
             <p class="text-sm">ลงนามเมื่อ {{ fmtDateTime(ticket.approval.signed_at) }}</p>
             <p v-if="ticket.approval.decision_note" class="whitespace-pre-wrap text-sm">หมายเหตุ: {{ ticket.approval.decision_note }}</p>
+          </template>
+        </section>
+        <section v-if="ticket.type === 'email' && (ticket.email_manager_approval || !['rejected','cancelled'].includes(ticket.status))" class="card space-y-3 p-5">
+          <h2 class="font-semibold">ผู้จัดการฝ่าย</h2>
+          <p class="text-sm text-slate-600 dark:text-slate-300">ไม่บังคับ — เลือกผู้จัดการฝ่ายแล้วส่งอีเมลขอลายเซ็นได้ทุกเมื่อ (ลงนามหลังปิดงานได้) ไม่ขวางการเริ่มหรือปิดงาน</p>
+          <template v-if="ticket.email_manager_approval">
+            <p>{{ ticket.email_manager_approval.approver_name }} · {{ ticket.email_manager_approval.approver_email }}</p>
+            <p class="font-medium text-brand-700 dark:text-brand-300">{{ { pending: 'รอผู้จัดการฝ่ายลงนาม', approved: 'ลงนามแล้ว', rejected: 'ไม่อนุมัติ — ส่งขอใหม่ได้' }[ticket.email_manager_approval.status] }}</p>
+            <template v-if="ticket.email_manager_approval.status === 'pending'">
+              <p class="text-sm">อีเมล: {{ { pending: 'รอส่ง', sent: 'ส่งแล้ว', failed: 'ส่งไม่สำเร็จ' }[ticket.email_manager_approval.mail_status] }}<span v-if="ticket.email_manager_approval.mail_sent_at"> · {{ fmtDateTime(ticket.email_manager_approval.mail_sent_at) }}</span></p>
+              <p v-if="ticket.email_manager_approval.mail_error" class="text-sm text-red-700 dark:text-red-300">{{ ticket.email_manager_approval.mail_error }}</p>
+              <p v-if="ticket.email_manager_approval.expires_at" class="text-xs text-slate-500 dark:text-slate-400">ลิงก์หมดอายุ {{ fmtDateTime(ticket.email_manager_approval.expires_at) }}</p>
+            </template>
+            <template v-else>
+              <SignatureImage v-if="ticket.email_manager_approval.signature_data" :src="ticket.email_manager_approval.signature_data" alt="ลายเซ็นผู้จัดการฝ่าย" class="bg-white rounded h-24 max-w-full object-contain" />
+              <p class="text-sm">ลงนามเมื่อ {{ fmtDateTime(ticket.email_manager_approval.signed_at) }}</p>
+              <p v-if="ticket.email_manager_approval.decision_note" class="whitespace-pre-wrap text-sm">หมายเหตุ: {{ ticket.email_manager_approval.decision_note }}</p>
+            </template>
+          </template>
+          <template v-if="ticket.email_manager_approval?.status !== 'approved' && !['rejected','cancelled'].includes(ticket.status)">
+            <label for="manager_approver" class="label">{{ ticket.email_manager_approval?.status === 'pending' ? 'ผู้รับอีเมลขอลงนามใหม่' : 'ผู้จัดการฝ่าย' }}</label>
+            <select id="manager_approver" v-model="selectedManager" class="input" :disabled="sendingManager">
+              <option value="" disabled>เลือกผู้จัดการฝ่าย</option>
+              <option v-for="a in approvers" :key="a.id" :value="a.id">{{ a.full_name }} · {{ a.department || '—' }} · {{ (a.companies || [a.company]).join(' / ') }}</option>
+            </select>
+            <button class="btn-secondary" :disabled="sendingManager || !selectedManager" @click="requestManager">{{ sendingManager ? 'กำลังส่ง...' : ticket.email_manager_approval?.status === 'pending' ? 'ส่งอีเมลขอลงนามใหม่' : 'ส่งอีเมลขอลายเซ็นผู้จัดการฝ่าย' }}</button>
           </template>
         </section>
         <section v-if="(ticket.completion_required && (!isClosed || ticket.completion_approval)) || (repairSignoff && (ticket.status === 'done' || !isClosed || ticket.completion_approval))" class="card space-y-3 p-5">

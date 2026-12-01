@@ -187,6 +187,8 @@ export interface Ticket extends TicketRow {
   purchase_signing_roles?: Record<PurchaseRole,{stage:string;label:string}>
   purchase_default_approver_ids?: Partial<Record<PurchaseRole,number|null>>
   print_form?: import('./documents').DocumentDefinition
+  /** FM-IT-009 ผู้จัดการฝ่าย (optional, requested by IT) */
+  email_manager_approval?: Approval | null
   it_signature: ItSignature | null
   completion_required: boolean
   completion_revision: number
@@ -251,7 +253,7 @@ export interface Employee extends Approver {
 }
 
 export interface Approval {
-  stage: 'request' | 'completion' | 'purchase_director' | 'purchase_purchasing' | 'purchase_md' | 'completion_md'
+  stage: 'request' | 'completion' | 'purchase_director' | 'purchase_purchasing' | 'purchase_md' | 'completion_md' | 'email_manager'
   attempt: number
   work_revision: number | null
   resolution_snapshot: string | null

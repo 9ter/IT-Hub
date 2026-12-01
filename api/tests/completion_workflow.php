@@ -176,6 +176,25 @@ try {
     $e=update_ticket($emailId,['status'=>'done'],$admin);
     verify(ticket_admin($emailId)['status']==='done','FM-IT-009 closes once ผอ./ผจก. certified the current result');
     try{completion_request($emailId,['approver_id'=>$directorId,'resolution'=>'Mailbox created'],$admin);throw new RuntimeException('Expected 409');}catch(HttpError $x){verify($x->status===409,'Closed email ticket refuses a new sign-off request');}
+    // FM-IT-009 ผู้จัดการฝ่าย: optional, IT-requested, signable after done, never changes the ticket status.
+    verify(ticket_admin($emailId)['email_manager_approval']===null,'Closed without any ผู้จัดการฝ่าย request (not a gate)');
+    rejects(fn()=>email_manager_request($id,['approver_id'=>$headId],$admin),422);
+    rejects(fn()=>email_manager_request($emailId,['approver_id'=>9999999],$admin),422);
+    $before=mail_count();$e=email_manager_request($emailId,['approver_id'=>$headId],$admin);$mgrMail=mail_for('head@example.com');
+    verify(mail_count()===$before+1 && $e['email_manager_approval']['status']==='pending' && $e['email_manager_approval']['stage']==='email_manager' && $e['status']==='done','ผู้จัดการฝ่าย e-mailed after close; ticket stays done');
+    verify(str_contains($mgrMail['body'],'ผู้จัดการฝ่าย') && str_contains($mgrMail['body'],'FM-IT-009') && str_contains($mgrMail['body'],'ไม่เปลี่ยนสถานะงาน'),'Manager mail names role, form and that status is unaffected');
+    rejects(fn()=>email_manager_request($emailId,['approver_id'=>$headId],$admin),429);
+    verify(approval_view(['token'=>$mgrMail['token']])['approval_role']==='ผู้จัดการฝ่าย','Manager sees role on the signing page');
+    rejects(fn()=>approval_decide([...$decision,'token'=>$mgrMail['token'],'decision'=>'rejected']),422);
+    approval_decide([...$decision,'token'=>$mgrMail['token'],'decision'=>'rejected','decision_note'=>'Fixture manager declines']);
+    $e=ticket_admin($emailId);verify($e['status']==='done' && $e['email_manager_approval']['status']==='rejected','Manager rejection does not reopen or reject the ticket');
+    $e=email_manager_request($emailId,['approver_id'=>$directorId],$admin);$mgr2=mail_for('director@example.com');
+    verify((int)$e['email_manager_approval']['attempt']===2 && (int)$e['email_manager_approval']['employee_id']===$directorId,'After rejection IT can ask again (new attempt, other person)');
+    approval_decide([...$decision,'token'=>$mgr2['token']]);
+    $e=ticket_admin($emailId);verify($e['status']==='done' && $e['email_manager_approval']['status']==='approved' && $e['email_manager_approval']['signature_data']===$signature,'Manager signature stored; ticket still done');
+    rejects(fn()=>email_manager_request($emailId,['approver_id'=>$headId],$admin),409);
+    rejects(fn()=>approval_decide([...$decision,'token'=>$mgr2['token']]),409);
+    verify(in_array('ผู้จัดการฝ่าย',array_column(signature_notices(987654321)['data'],'role'),true),'Bell labels the ผู้จัดการฝ่าย signature');
     $legacyId=(int)$pdo->query('SELECT MAX(id) FROM tickets')->fetchColumn()+1;
     $pdo->prepare("INSERT INTO tickets (id,ticket_no,type,title,description,details,requester_name,requester_dept,status) VALUES (?,?,'email','legacy','legacy','{}','Legacy','Dept','accepted')")->execute([$legacyId,'EM-LEGACY-1']);
     $l=ticket_admin($legacyId);verify(!$l['completion_required'],'Legacy email ticket without approval has no closing gate');

@@ -212,7 +212,10 @@ function ticket_admin(int $id): array
         if ($history) $ticket['request_edit_history']=$history;
     }
     // FM-IT-009 prints on the official form (DocumentPrint) from the ticket itself, like FM-IT-007.
-    if ($ticket['type']==='email') $ticket['print_form']=document_forms()['FM-IT-009'];
+    if ($ticket['type']==='email') {
+        $ticket['print_form']=document_forms()['FM-IT-009'];
+        $ticket['email_manager_approval']=approval_for_ticket($id,EMAIL_MANAGER_STAGE);
+    }
     if ($ticket['type']==='purchase') {
         $ticket['request_edit_version']=request_edit_version($ticket);
         $ticket['request_edit_return']=request_edit_latest($id);

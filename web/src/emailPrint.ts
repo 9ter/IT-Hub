@@ -19,9 +19,11 @@ export function emailPrintDocument(ticket:Ticket):ITDocument {
     signatures.push({id:signatures.length+1,role_key:role,role_label:def?.label||role,phase:def?.phase||'request',sequence_no:signatures.length+1,employee_id:person.employee_id||null,admin_id:person.admin_id||null,signer_name:name||'',signer_email:null,status,mail_status:'pending',mail_error:null,expires_at:null,signature_data:image||null,signed_at:date||null,decision_note:note})
   }
   add('requester',ticket.requester_signature?.requester_name||ticket.requester_name,ticket.requester_signature?.signature_data,ticket.requester_signature?.signed_at,ticket.requester_signature?'approved':'waiting')
-  // หัวหน้าแผนก slot = the head/approver chosen on the request; ผู้จัดการฝ่าย stays a hand-signed slot.
+  // หัวหน้าแผนก slot = the head/approver chosen on the request; ผู้จัดการฝ่าย = optional sign-off IT requests (blank = hand-signed).
   const head=ticket.approval
   add('head',head?.approver_name||text('approver_name'),head?.signature_data,head?.signed_at,head?.status||'waiting',{employee_id:head?.employee_id},head?.decision_note||null)
+  const manager=ticket.email_manager_approval
+  if(manager)add('manager',manager.approver_name,manager.signature_data,manager.signed_at,manager.status,{employee_id:manager.employee_id},manager.decision_note||null)
   add('it',ticket.it_signature?.signer_name,ticket.it_signature?.signature_data,ticket.it_signature?.signed_at,ticket.it_signature?'approved':'waiting',{admin_id:ticket.it_signature?.admin_id})
   const director=ticket.completion_approval
   if(director&&ticket.completion_approval_current)add('director',director.approver_name,director.signature_data,director.signed_at,director.status,{employee_id:director.employee_id},director.decision_note||null)

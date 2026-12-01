@@ -116,8 +116,8 @@ function signature_notices(int $adminId): array
     $rows = array_map(function (array $r): array {
         $r['id'] = (int)$r['id'];
         $r['ticket_id'] = (int)$r['ticket_id'];
-        $r['role'] = purchase_stage($r['stage']) ? purchase_stage_label($r['stage'])
-            : (completion_stage($r['stage']) ? completion_stage_label($r['stage']) : ticket_approval_role($r['type']));
+        $r['role'] = email_manager_signoff($r,$r['stage']) ? EMAIL_MANAGER_LABEL : (purchase_stage($r['stage']) ? purchase_stage_label($r['stage'])
+            : (completion_stage($r['stage']) ? completion_stage_label($r['stage']) : ticket_approval_role($r['type'])));
         return $r;
     }, $s->fetchAll());
     return ['data' => $rows, 'total' => $total];
