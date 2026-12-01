@@ -4,6 +4,7 @@ declare(strict_types=1);
 require __DIR__ . '/../src/bootstrap.php';
 require __DIR__ . '/../src/assets.php';
 require __DIR__ . '/../src/asset_import.php';
+require __DIR__ . '/../src/asset_export.php';
 require __DIR__ . '/../src/document_import.php';
 require __DIR__ . '/../src/inspections.php';
 require __DIR__ . '/../src/maintenance_plan.php';
@@ -79,6 +80,7 @@ $r->get('/admin/borrow-requests', function () { require_admin(); return borrow_p
 $r->get('/admin/borrow-items', function () { require_admin(); return borrow_items($_GET); });
 // FM-IT-002 ใบตรวจสอบโครงสร้างพื้นฐาน (living yearly checklist)
 $r->get('/admin/backups', function () { require_admin(); return backup_get($_GET); });
+$r->get('/admin/backups/export', function () { require_admin(); backup_export($_GET); });
 $r->get('/admin/backups/hyperbackup', function () { require_admin(); return hb_status(); });
 $r->post('/admin/backups/hyperbackup/test', function () { require_admin(); return hb_test(request_body()); });
 $r->post('/admin/backups/hyperbackup/sync', fn() => hb_sync((int)require_admin()['id']));
@@ -169,6 +171,7 @@ $r->get('/admin/assets', function () {
 });
 $r->get('/admin/assets/check-code', function () { require_admin(); return asset_check_code($_GET); });
 $r->get('/admin/assets/import/template', function () { require_admin(); asset_import_template(); });
+$r->get('/admin/assets/export', function () { require_admin(); asset_export($_GET); });
 $r->post('/admin/assets/import/preview', function () { require_admin(); return asset_import_upload($_FILES['file'] ?? []); });
 $r->post('/admin/assets/import/apply', function () { require_admin(); return asset_import_upload($_FILES['file'] ?? [], true); });
 $r->post('/admin/assets', function () {

@@ -14,6 +14,7 @@ const BACKUP_TEXT_FIELDS = [
 ];
 const BACKUP_DEFAULT_SERVER = 'SERVER';
 const BACKUP_MAX_IMPORT_ROWS = 2000;
+const BACKUP_EXPORT_COMPANY = 'บริษัท อัตถสาร จำกัด'; // same as BACKUP_COMPANY on the printed form (web/src/backups.ts)
 const BACKUP_COLUMNS = 'id, backup_date, server, dataset, data_size, source, device, folder, backup_size, started_at, finished_at, maker, acknowledger, notes';
 
 function backup_current_year(): int
@@ -313,4 +314,183 @@ function backup_import_run(string $path, array $admin, ?string $previewHash = nu
         throw $e;
     }
     return backup_strip($plan) + ['applied' => true];
+}
+
+/**
+ * Export Excel in the original FM-IT-005 layout (one Sheet per year, header rows 1–5, data from
+ * row 6 columns A–L, footer "FM-IT-005, Rev…" after the last row) so the file can be printed
+ * as the paper form and read back by Import Excel. Every cell is text (dd/mm/พ.ศ., HH:MM:SS).
+ * $query: year = พ.ศ. or "all"; server = optional filter (same as the page's Server filter).
+ */
+function backup_export_rows(array $query): array
+{
+    $all = ($query['year'] ?? '') === 'all';
+    $year = $all ? null : (isset($query['year']) && $query['year'] !== '' ? backup_year($query['year']) : backup_current_year());
+    $server = is_string($query['server'] ?? null) ? trim($query['server']) : '';
+    if (mb_strlen($server) > 100) fail('ชื่อ Server ยาวเกินไป', 422);
+    $where = []; $args = [];
+    if ($year !== null) { $where[] = 'backup_date BETWEEN ? AND ?'; $args[] = sprintf('%04d-01-01', $year - 543); $args[] = sprintf('%04d-12-31', $year - 543); }
+    if ($server !== '') { $where[] = 'server = ?'; $args[] = $server; }
+    $s = db()->prepare('SELECT ' . BACKUP_COLUMNS . ' FROM server_backups' . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' ORDER BY backup_date, server, dataset, id');
+    $s->execute($args);
+    $years = [];
+    foreach ($s->fetchAll() as $r) $years[(int)substr($r['backup_date'], 0, 4) + 543][] = $r;
+    if ($year !== null) $years += [$year => []];
+    krsort($years);
+    return ['label' => $year ?? 'all', 'server' => $server, 'years' => $years];
+}
+
+function backup_export_build(array $data, string $path): void
+{
+    $form = document_forms()['FM-IT-005'];
+    $x = 'document_import_xml_text';
+    $col = 'document_import_col';
+
+    // Style registry: same look as the original FM-IT-005 workbook (Angsana New, medium outer frame,
+    // thin column lines, hair lines between runs). fonts: 0 Arial 10 = Normal (Excel measures column widths with it, as in
+    // the original) · 1 body Angsana 16 · 2 title bold 20 · 3 year bold 18 · 4 header bold 16
+    $borders = ['<border><left/><right/><top/><bottom/><diagonal/></border>']; $xfs = [];
+    $style = function (int $font, array $b = [], int $fmt = 0, string $h = 'center', bool $wrap = false, string $v = 'center') use (&$borders, &$xfs): int {
+        $side = fn(string $k): string => isset($b[$k]) ? "<$k style=\"{$b[$k]}\"><color indexed=\"64\"/></$k>" : "<$k/>";
+        $border = '<border>' . $side('left') . $side('right') . $side('top') . $side('bottom') . '<diagonal/></border>';
+        $bi = array_search($border, $borders, true);
+        if ($bi === false) { $borders[] = $border; $bi = count($borders) - 1; }
+        $xf = "<xf numFmtId=\"$fmt\" fontId=\"$font\" fillId=\"0\" borderId=\"$bi\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyBorder=\"1\" applyAlignment=\"1\">"
+            . "<alignment horizontal=\"$h\" vertical=\"$v\"" . ($wrap ? ' wrapText="1"' : '') . '/></xf>';
+        $i = array_search($xf, $xfs, true);
+        if ($i === false) { $xfs[] = $xf; $i = count($xfs) - 1; }
+        return $i + 1; // index 0 = Normal
+    };
+    $DATE = 164; $TIME = 21;
+    $sTitle = $style(2); $sYear = $style(3, [], 0, 'left');
+    // header (rows 4–5)
+    $h = fn(array $b, bool $wrap = false, string $v = 'center') => $style(4, $b, 0, 'center', $wrap, $v);
+    $hTop = $h(['left' => 'thin', 'right' => 'thin', 'top' => 'medium'], true); $hBot = $h(['left' => 'thin', 'right' => 'thin', 'bottom' => 'medium'], true);
+    $hA4 = $h(['left' => 'medium', 'right' => 'thin', 'top' => 'medium']); $hA5 = $h(['left' => 'medium', 'right' => 'thin', 'bottom' => 'medium']);
+    $hL4 = $h(['left' => 'thin', 'right' => 'medium', 'top' => 'medium']); $hL5 = $h(['left' => 'thin', 'right' => 'medium', 'bottom' => 'medium']);
+    $hGrpL = $h(['left' => 'thin', 'top' => 'medium', 'bottom' => 'thin']); $hGrpM = $h(['top' => 'medium', 'bottom' => 'thin']); $hGrpR = $h(['right' => 'thin', 'top' => 'medium', 'bottom' => 'thin']);
+    $hSub = $h(['left' => 'thin', 'right' => 'thin', 'top' => 'thin', 'bottom' => 'medium'], true);
+    // data: first row under the header, middle rows, last row closes the frame
+    $d = function (string $pos, string $kind) use ($style, $DATE, $TIME): int {
+        $b = ['left' => $kind === 'A' ? 'medium' : 'thin', 'right' => $kind === 'L' ? 'medium' : 'thin', 'top' => 'hair', 'bottom' => $pos === 'last' ? 'medium' : 'hair'];
+        if ($pos === 'first') unset($b['top']);
+        return match ($kind) {
+            'A' => $style(1, $b, $DATE, 'center'), 'T' => $style(1, $b, $TIME, 'center'),
+            'L' => $style(1, $b, 49, 'left', true), default => $style(1, $b, 49, 'center', true),
+        };
+    };
+    $sFoot = $style(1, [], 49, 'left');
+
+    $str = fn(string $ref, string $v, int $s): string => "<c r=\"$ref\" s=\"$s\" t=\"inlineStr\"><is><t xml:space=\"preserve\">" . $x($v) . '</t></is></c>';
+    $num = fn(string $ref, float|int $v, int $s): string => "<c r=\"$ref\" s=\"$s\"><v>$v</v></c>";
+    $blank = fn(string $ref, int $s): string => "<c r=\"$ref\" s=\"$s\"/>";
+    // The original sheets store ว/ด/ป as a date whose year is the พ.ศ. number (02/10/2569 = serial 244624)
+    // shown as dd/mm/yyyy; times are day fractions shown as h:mm:ss. Import reads both back.
+    $epoch = new DateTimeImmutable('1899-12-30');
+    $serial = fn(string $ymd): int => (int)$epoch->diff(new DateTimeImmutable(((int)substr($ymd, 0, 4) + 543) . substr($ymd, 4)))->days;
+    $frac = function (?string $t): ?float {
+        if ($t === null || !preg_match('/^(\d{2}):(\d{2}):(\d{2})$/D', $t, $m)) return null;
+        return round(((int)$m[1] * 3600 + (int)$m[2] * 60 + (int)$m[3]) / 86400, 12);
+    };
+    $dots = '……………..……';
+    $rev = preg_match('/^Rev\.(\d+),\s*(\S+)$/', $form['rev'], $m) ? "FM-IT-005,REV:{$m[1]}, DATE: {$m[2]}" : "FM-IT-005, {$form['rev']}";
+
+    $sheets = [];
+    foreach ($data['years'] as $year => $rows) {
+        $servers = array_values(array_unique(array_column($rows, 'server')));
+        $serverText = $data['server'] !== '' ? $data['server'] : ($servers ? implode(', ', $servers) : BACKUP_DEFAULT_SERVER);
+        $xml = '<row r="1" ht="43.5" customHeight="1">' . $str('A1', $form['title'], $sTitle) . '</row>'
+            . '<row r="2" ht="32.4" customHeight="1">' . $str('A2', str_repeat(' ', 36) . "ประจำปี  {$dots}{$year}……..……………………………" . str_repeat(' ', 43) . BACKUP_EXPORT_COMPANY, $sYear) . '</row>'
+            . '<row r="3" ht="3" customHeight="1"/>'
+            . '<row r="4" ht="33" customHeight="1">' . $str('A4', 'ว/ด/ป', $hA4) . $str('B4', "ข้อมูล Server ………{$serverText}………", $hGrpL) . $blank('C4', $hGrpM) . $blank('D4', $hGrpR)
+            . $str('E4', 'แหล่งจัดเก็บข้อมูลสำรอง', $hGrpL) . $blank('F4', $hGrpR) . $str('G4', 'ขนาดไฟล์ BACK UP (.gbp)', $hTop)
+            . $str('H4', 'เวลาเริ่ม', $hTop) . $str('I4', 'เวลาเสร็จ', $hTop) . $str('J4', 'จัดทำ', $hTop) . $str('K4', 'รับทราบ', $hTop) . $str('L4', 'หมายเหตุ', $hL4) . '</row>'
+            . '<row r="5" ht="51" customHeight="1">' . $blank('A5', $hA5) . $str('B5', "ข้อมูลที่\nBACK UP", $hSub) . $str('C5', 'ขนาดไฟล์จริง', $hSub) . $str('D5', "แหล่งจัดเก็บ\nข้อมูลหลัก", $hSub)
+            . $str('E5', 'ชื่ออุปกรณ์', $hSub) . $str('F5', 'ชื่อ Folder/File', $hSub) . $blank('G5', $hBot)
+            . $blank('H5', $hBot) . $blank('I5', $hBot) . $blank('J5', $hBot) . $blank('K5', $hBot) . $blank('L5', $hL5) . '</row>';
+        // widths as in the attached report (Arial-10 units); text wraps, so a row grows with its longest cell
+        $widths = [12, 12, 12, 12, 16.5, 16.5, 12, 11, 11, 13, 13, 20];
+        $height = function (array $r) use ($widths): float {
+            $lines = 1;
+            foreach (['dataset' => 1, 'data_size' => 2, 'source' => 3, 'device' => 4, 'folder' => 5, 'backup_size' => 6, 'maker' => 9, 'acknowledger' => 10, 'notes' => 11] as $k => $i)
+                $lines = max($lines, (int)ceil(mb_strlen((string)($r[$k] ?? '')) / ($widths[$i] * 1.15)));
+            return $lines * 20.1;
+        };
+        $n = 6; $last = count($rows) - 1;
+        foreach (array_values($rows) as $k => $r) {
+            $pos = $k === $last ? 'last' : ($k === 0 ? 'first' : 'mid');
+            $xml .= "<row r=\"$n\" ht=\"" . $height($r) . "\" customHeight=\"1\">" . $num("A$n", $serial($r['backup_date']), $d($pos, 'A'));
+            foreach (['B' => 'dataset', 'C' => 'data_size', 'D' => 'source', 'E' => 'device', 'F' => 'folder', 'G' => 'backup_size'] as $c => $key)
+                $xml .= ($r[$key] ?? '') === '' ? $blank("$c$n", $d($pos, 'S')) : $str("$c$n", (string)$r[$key], $d($pos, 'S'));
+            foreach (['H' => 'started_at', 'I' => 'finished_at'] as $c => $key)
+                $xml .= ($f = $frac($r[$key])) === null ? $blank("$c$n", $d($pos, 'T')) : $num("$c$n", $f, $d($pos, 'T'));
+            foreach (['J' => 'maker', 'K' => 'acknowledger', 'L' => 'notes'] as $c => $key) {
+                $s = $d($pos, $c === 'L' ? 'L' : 'S');
+                $xml .= ($r[$key] ?? '') === '' ? $blank("$c$n", $s) : $str("$c$n", (string)$r[$key], $s);
+            }
+            $xml .= '</row>';
+            $n++;
+        }
+        if (!$rows) { // empty year: one blank framed row, like the blank paper form
+            $xml .= "<row r=\"$n\" ht=\"20.1\" customHeight=\"1\">";
+            foreach (range(0, 11) as $i) $xml .= $blank($col($i) . $n, $d('last', $i === 0 ? 'A' : ($i === 11 ? 'L' : (in_array($i, [7, 8], true) ? 'T' : 'S'))));
+            $xml .= '</row>'; $n++;
+        }
+        $xml .= "<row r=\"$n\" ht=\"21.9\" customHeight=\"1\">" . $str("A$n", $rev, $sFoot) . '</row>';
+        $cols = '';
+        foreach ($widths as $i => $w) $cols .= '<col min="' . ($i + 1) . '" max="' . ($i + 1) . "\" width=\"$w\" customWidth=\"1\"/>";
+        $sheets[(string)$year] = '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
+            . '<sheetViews><sheetView workbookViewId="0"><pane ySplit="5" topLeftCell="A6" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+            . '<sheetFormatPr defaultRowHeight="21.9"/>'
+            . "<cols>$cols</cols><sheetData>$xml</sheetData>"
+            . '<mergeCells count="12"><mergeCell ref="A1:L1"/><mergeCell ref="A2:L2"/><mergeCell ref="A4:A5"/><mergeCell ref="B4:D4"/><mergeCell ref="E4:F4"/>'
+            . '<mergeCell ref="G4:G5"/><mergeCell ref="H4:H5"/><mergeCell ref="I4:I5"/><mergeCell ref="J4:J5"/><mergeCell ref="K4:K5"/><mergeCell ref="L4:L5"/>'
+            . "<mergeCell ref=\"A$n:D$n\"/></mergeCells>"
+            . '<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>'
+            . '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>';
+    }
+
+    $zip = new ZipArchive();
+    if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) fail('ไม่สามารถสร้างไฟล์ Excel ได้', 503);
+    $types = ''; $list = ''; $rels = ''; $defined = ''; $i = 0;
+    foreach ($sheets as $name => $body) {
+        $name = (string)$name; $n = ++$i;
+        $types .= "<Override PartName=\"/xl/worksheets/sheet$n.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>";
+        $list .= '<sheet name="' . $x($name) . "\" sheetId=\"$n\" r:id=\"rId$n\"/>";
+        $rels .= "<Relationship Id=\"rId$n\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet$n.xml\"/>";
+        $defined .= '<definedName name="_xlnm.Print_Titles" localSheetId="' . ($n - 1) . "\">'" . $x($name) . "'!\$1:\$5</definedName>";
+        $zip->addFromString("xl/worksheets/sheet$n.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' . $body . '</worksheet>');
+    }
+    $styleRel = $i + 1;
+    $zip->addFromString('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' . $types . '</Types>');
+    $zip->addFromString('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+    $zip->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView activeTab="0"/></bookViews><sheets>' . $list . "</sheets><definedNames>$defined</definedNames></workbook>");
+    $zip->addFromString('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' . $rels . "<Relationship Id=\"rId$styleRel\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>");
+    $font = fn(int $sz, bool $bold = false): string => '<font>' . ($bold ? '<b/>' : '') . "<sz val=\"$sz\"/><name val=\"Angsana New\"/><family val=\"1\"/></font>";
+    $zip->addFromString('xl/styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        . "<numFmts count=\"1\"><numFmt numFmtId=\"$DATE\" formatCode=\"dd/mm/yyyy\"/></numFmts>"
+        . '<fonts count="5"><font><sz val="10"/><name val="Arial"/><family val="2"/></font>' . $font(16) . $font(20, true) . $font(18, true) . $font(16, true) . '</fonts>'
+        . '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+        . '<borders count="' . count($borders) . '">' . implode('', $borders) . '</borders>'
+        . '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        . '<cellXfs count="' . (count($xfs) + 1) . '"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' . implode('', $xfs) . '</cellXfs>'
+        . '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>');
+    if (!$zip->close()) fail('ไม่สามารถสร้างไฟล์ Excel ได้', 503);
+}
+
+function backup_export(array $query): never
+{
+    $data = backup_export_rows($query);
+    $path = tempnam(sys_get_temp_dir(), 'ithub-fm005-');
+    if ($path === false) fail('ไม่สามารถสร้างไฟล์ Excel ได้', 503);
+    try {
+        backup_export_build($data, $path);
+        $name = 'FM-IT-005_Backup_' . ($data['label'] === 'all' ? 'all' : $data['label']) . '.xlsx';
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="' . $name . '"');
+        header('Cache-Control: private, no-store');
+        header('Content-Length: ' . filesize($path));
+        readfile($path);
+    } finally { @unlink($path); }
+    exit;
 }

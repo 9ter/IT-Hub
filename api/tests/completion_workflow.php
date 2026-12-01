@@ -147,6 +147,39 @@ try {
     $count=(int)$pdo->query("SELECT COUNT(*) FROM ticket_approvals WHERE stage='completion'")->fetchColumn();
     $countMd=(int)$pdo->query("SELECT COUNT(*) FROM ticket_approvals WHERE stage='completion_md'")->fetchColumn();
     verify($count===4 && $countMd===5,'Every decision/version keeps its own evidence');
+    // FM-IT-009: requester signs, head approves before IT starts, ผอ./ผจก. (only) certifies the result before closing.
+    $GLOBALS['ithub_config']['smtp']['enabled']=true;
+    verify(completion_default_ids('email')===['completion'=>$directorId],'FM-IT-009 ผอ. default follows FM-IT-007 director');
+    $emailBody=['type'=>'email','requester_name'=>'Fixture Requester','requester_dept'=>'Fixture Department','description'=>'Fixture mailbox purpose','name_th'=>'ทดสอบ อีเมล','name_en'=>'Fixture Mail','position'=>'Clerk','company'=>'ats_hydrovia','desired_email'=>'fixture.m'];
+    rejects(fn()=>create_ticket($emailBody,null),422);
+    rejects(fn()=>create_ticket([...$emailBody,'approver_id'=>$headId],null),422);
+    rejects(fn()=>create_ticket([...$emailBody,'requester_signature_data'=>$signature],null),422);
+    rejects(fn()=>create_ticket([...$emailBody,'requester_signature_data'=>$signature,'approver_id'=>$headId,'company'=>'hydro'],null),422);
+    $before=mail_count();$emailCreate=create_ticket([...$emailBody,'requester_signature_data'=>$signature,'approver_id'=>$headId],null);
+    $emailId=(int)$pdo->query('SELECT MAX(id) FROM tickets')->fetchColumn();$headMail=mail_for('head@example.com');
+    verify(mail_count()===$before+1 && ($emailCreate['mail_status']??'sent')==='sent','Submitting FM-IT-009 e-mails the head automatically');
+    verify(str_contains($headMail['subject'],'ขอลงนามอนุมัติ') && str_contains($headMail['body'],'FM-IT-009') && str_contains($headMail['body'],'Fixture Mail') && str_contains($headMail['body'],'fixture.m@atthasan.com') && str_contains($headMail['body'],'บริษัท เอทีเอส ไฮโดรเวีย จำกัด'),'Head mail names form, employee, mailbox and company');
+    $e=ticket_admin($emailId);
+    verify($e['requester_signature']['signature_data']===$signature && $e['approval']['status']==='pending' && $e['details']['approver_name']==='Fixture Head','Requester signature and head snapshot stored');
+    verify($e['completion_required'] && !array_key_exists('completion_md_approval',$e) && ($e['print_form']['code']??'')==='FM-IT-009','Email needs ผอ. only and carries the FM-IT-009 print form');
+    $emailView=approval_view(['token'=>$headMail['token']]);verify($emailView['type']==='email' && json_decode($emailView['details'],true)['desired_email']==='fixture.m','Head review page receives email request details');
+    rejects(fn()=>update_ticket($emailId,['status'=>'accepted'],$admin),422);
+    rejects(fn()=>completion_request($emailId,['approver_id'=>$directorId,'resolution'=>'Mailbox created'],$admin),422);
+    approval_decide([...$decision,'token'=>$headMail['token']]);
+    update_ticket($emailId,['status'=>'in_progress'],$admin);
+    rejects(fn()=>update_ticket($emailId,['status'=>'done','resolution'=>'Mailbox created'],$admin),422);
+    $before=mail_count();$e=completion_request($emailId,['approver_id'=>$directorId,'resolution'=>'Mailbox created','md_approver_id'=>$mdId],$admin);$dirMail=mail_for('director@example.com');
+    verify(mail_count()===$before+1 && $e['completion_approval']['status']==='pending' && approval_for_ticket($emailId,'completion_md')===null,'Only ผอ./ผจก. is e-mailed for FM-IT-009 (md ignored)');
+    verify(str_contains($dirMail['body'],'FM-IT-009') && str_contains($dirMail['body'],'Mailbox created') && str_contains($dirMail['subject'],'รับรองผล'),'ผอ. mail carries the result to certify');
+    rejects(fn()=>update_ticket($emailId,['status'=>'done'],$admin),422);
+    approval_decide([...$decision,'token'=>$dirMail['token']]);
+    $e=update_ticket($emailId,['status'=>'done'],$admin);
+    verify(ticket_admin($emailId)['status']==='done','FM-IT-009 closes once ผอ./ผจก. certified the current result');
+    try{completion_request($emailId,['approver_id'=>$directorId,'resolution'=>'Mailbox created'],$admin);throw new RuntimeException('Expected 409');}catch(HttpError $x){verify($x->status===409,'Closed email ticket refuses a new sign-off request');}
+    $legacyId=(int)$pdo->query('SELECT MAX(id) FROM tickets')->fetchColumn()+1;
+    $pdo->prepare("INSERT INTO tickets (id,ticket_no,type,title,description,details,requester_name,requester_dept,status) VALUES (?,?,'email','legacy','legacy','{}','Legacy','Dept','accepted')")->execute([$legacyId,'EM-LEGACY-1']);
+    $l=ticket_admin($legacyId);verify(!$l['completion_required'],'Legacy email ticket without approval has no closing gate');
+    update_ticket($legacyId,['status'=>'done','resolution'=>'Legacy done'],$admin);verify(ticket_admin($legacyId)['status']==='done','Legacy email ticket still closes as before');
     // FM-IT-003: requester signs on submit; ผอ./ผจก. sign-off is optional and may finish after closing.
     $GLOBALS['ithub_config']['smtp']['enabled']=true;
     $repairBody=['type'=>'repair','requester_name'=>'Fixture Requester','requester_dept'=>'Fixture Department','description'=>'Fixture repair','equipment'=>'Fixture device'];

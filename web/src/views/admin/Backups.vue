@@ -47,6 +47,13 @@ const shown = computed(() => {
 })
 const latest = computed(() => serverRows.value.length ? serverRows.value[serverRows.value.length - 1] : null)
 const printServer = computed(() => server.value || (data.value?.servers.length === 1 ? data.value.servers[0] : ''))
+const apiBase = `${import.meta.env.BASE_URL}api`
+/** Excel in the original FM-IT-005 layout (one Sheet per year); Import Excel reads it back. */
+function exportUrl(year: number | 'all') {
+  const p = new URLSearchParams({ year: String(year) })
+  if (server.value) p.set('server', server.value)
+  return `${apiBase}/admin/backups/export?${p}`
+}
 const printDocument = computed(() => data.value && printServer.value ? backupPrintDocument(data.value.year, printServer.value, serverRows.value, data.value.form) : null)
 
 async function load(year?: number | string) {
@@ -149,6 +156,7 @@ onMounted(async () => {
       </div>
       <div class="flex flex-wrap gap-2">
         <button class="btn-secondary" @click="importOpen = true"><Icon name="upload" :size="16" /> Import Excel</button>
+        <a v-if="data" class="btn-secondary" :href="exportUrl(data.year)" :title="`ดาวน์โหลด Excel แบบฟอร์ม FM-IT-005 ปี ${data.year}${server ? ` (${server})` : ''}`"><Icon name="download" :size="16" /> Export Excel</a>
         <button class="btn-secondary" :disabled="!printDocument || !serverRows.length || printing" :title="!printServer ? 'เลือก Server ก่อนพิมพ์' : ''" @click="print"><Icon name="printer" :size="16" /> {{ printing ? 'กำลังเตรียม...' : `พิมพ์ FM-IT-005 ปี ${data?.year ?? ''}` }}</button>
         <button class="btn-primary" :disabled="!data" @click="openForm()"><Icon name="plus" :size="16" /> บันทึกการ Backup</button>
       </div>
@@ -179,6 +187,7 @@ onMounted(async () => {
         <label v-if="data.servers.length > 1" class="flex items-center gap-2 text-sm font-medium">Server
           <select v-model="server" class="input w-44" aria-label="Server"><option value="">ทุก Server</option><option v-for="s in data.servers" :key="s" :value="s">{{ s }}</option></select>
         </label>
+        <a v-if="data.years.length > 1" class="text-sm font-medium text-brand-700 underline dark:text-brand-300" :href="exportUrl('all')">Export Excel ทุกปี</a>
         <input v-model="q" class="input min-w-48 flex-1" placeholder="ค้นหาวันที่ / ข้อมูล / อุปกรณ์ / ผู้จัดทำ / หมายเหตุ" aria-label="ค้นหาบันทึก Backup" />
       </div>
 

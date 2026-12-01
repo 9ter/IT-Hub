@@ -8,6 +8,7 @@ import DocumentPrint from '@/components/DocumentPrint.vue'
 import PurchaseSignatures from '@/components/PurchaseSignatures.vue'
 import RequestEditControls from '@/components/RequestEditControls.vue'
 import { purchasePrintDocument } from '@/purchasePrint'
+import { emailAddress, emailPrintDocument } from '@/emailPrint'
 import SignatureImage from '@/components/SignatureImage.vue'
 import { signaturesReady } from '@/signatureTrim'
 import { purchaseItemLabels } from '@/requestEdits'
@@ -76,7 +77,7 @@ const completionRoles = computed(() => {
     pending: !!a && !!current && unchanged && a.status === 'pending',
   })
   const list = [role('completion', 'ผอ./ผจก. ฝ่ายสนับสนุนและติดตั้ง', t.completion_approval, t.completion_approval_current, selectedCompletionApprover)]
-  if (t.completion_required) list.push(role('completion_md', 'ผู้ช่วยกรรมการผู้จัดการ', t.completion_md_approval, t.completion_md_approval_current, selectedMdApprover))
+  if (t.completion_required && t.type === 'service') list.push(role('completion_md', 'ผู้ช่วยกรรมการผู้จัดการ', t.completion_md_approval, t.completion_md_approval_current, selectedMdApprover))
   return list
 })
 const completionApproved = computed(() => completionRoles.value.length > 0 && completionRoles.value.every(r => r.signed))
@@ -91,7 +92,7 @@ async function requestCompletion(roles?: CompletionStage[]) {
   sendingCompletion.value = true
   errors.value = {}
   try {
-    const service = !!ticket.value?.completion_required
+    const service = !!ticket.value?.completion_required && ticket.value.type === 'service'
     const t = await api.post<Ticket>(`/admin/tickets/${props.id}/completion-approval`, {
       approver_id: selectedCompletionApprover.value, resolution: f.resolution,
       ...(service ? { md_approver_id: selectedMdApprover.value } : {}), ...(roles ? { roles } : {}),
@@ -284,7 +285,7 @@ const detailRows = computed(() => {
         ['ชื่อ-นามสกุล (อังกฤษ)', d.name_en as string],
         ['ตำแหน่ง', d.position as string],
         ['บริษัท', m.email_companies[d.company as string]],
-        ['E-mail ที่ต้องการ', d.desired_email ? `${d.desired_email}@atthasan.com` : null],
+        ['E-mail ที่ต้องการ', d.desired_email ? emailAddress(d.desired_email as string) : null],
         ['ผู้อนุมัติ', d.approver_name as string],
       )
       break
@@ -314,7 +315,7 @@ const detailRows = computed(() => {
 
 const servicePrint = ref<InstanceType<typeof ServiceRequestPrint> | null>(null)
 const purchasePrint = ref<InstanceType<typeof DocumentPrint> | null>(null)
-const purchaseDocument = computed(()=>ticket.value?.type==='purchase'?purchasePrintDocument(ticket.value):null)
+const purchaseDocument = computed(()=>ticket.value?.type==='purchase'?purchasePrintDocument(ticket.value):ticket.value?.type==='email'&&ticket.value.print_form?emailPrintDocument(ticket.value):null)
 const approvalLabel = computed(()=>ticket.value?.type==='purchase'?'ผู้มีอำนาจอนุมัติต้นสังกัด (หน./ผจก.)':'หัวหน้าฝ่าย / ผู้อนุมัติ')
 async function printForm() {
   await servicePrint.value?.prepare()
@@ -428,10 +429,11 @@ const signatures = computed(() =>
           </template>
         </section>
         <section v-if="(ticket.completion_required && (!isClosed || ticket.completion_approval)) || (repairSignoff && (ticket.status === 'done' || !isClosed || ticket.completion_approval))" class="card space-y-3 p-5">
-          <h2 class="font-semibold">{{ repairSignoff ? 'ผอ./ผจก. ลงนามรับรองผลงานซ่อม' : 'ผอ./ผจก. และผู้ช่วยกรรมการผู้จัดการ รับรองผลก่อนปิดงาน' }}</h2>
+          <h2 class="font-semibold">{{ repairSignoff ? 'ผอ./ผจก. ลงนามรับรองผลงานซ่อม' : completionRoles.length > 1 ? 'ผอ./ผจก. และผู้ช่วยกรรมการผู้จัดการ รับรองผลก่อนปิดงาน' : 'ผอ./ผจก. ฝ่ายสนับสนุนและติดตั้ง รับรองผลก่อนปิดงาน' }}</h2>
           <p v-if="approvalBlocked" class="text-sm text-amber-800 dark:text-amber-300">รอหัวหน้าฝ่ายลงนามอนุมัติก่อนขอรับรองผลการดำเนินการ</p>
           <p v-else-if="repairSignoff" class="text-sm text-slate-600 dark:text-slate-300">กรอกรายละเอียดการแก้ปัญหา เลือกผู้รับรอง แล้วส่งอีเมลขอลายเซ็น ไม่บังคับ — ปิดงานได้โดยไม่ต้องรอ และลงนามหลังปิดงานได้</p>
-          <p v-else class="text-sm text-slate-600 dark:text-slate-300">กรอกผลการดำเนินการ เลือกผู้รับรองทั้งสองตำแหน่ง แล้วส่งอีเมลขอลายเซ็นพร้อมกัน เมื่อลงนามรับรองผลครบทั้งสองตำแหน่งแล้ว IT จึงปิดงานเป็นเสร็จสิ้นได้</p>
+          <p v-else-if="completionRoles.length > 1" class="text-sm text-slate-600 dark:text-slate-300">กรอกผลการดำเนินการ เลือกผู้รับรองทั้งสองตำแหน่ง แล้วส่งอีเมลขอลายเซ็นพร้อมกัน เมื่อลงนามรับรองผลครบทั้งสองตำแหน่งแล้ว IT จึงปิดงานเป็นเสร็จสิ้นได้</p>
+          <p v-else class="text-sm text-slate-600 dark:text-slate-300">กรอกผลการดำเนินการ เลือกผู้รับรอง แล้วส่งอีเมลขอลายเซ็น เมื่อ ผอ./ผจก. ลงนามรับรองผลแล้ว IT จึงปิดงานเป็นเสร็จสิ้นได้</p>
           <div v-for="r in completionRoles" :key="r.key" class="space-y-2" :class="completionRoles.length > 1 ? 'border-t border-slate-200 pt-3 first-of-type:border-t-0 first-of-type:pt-0 dark:border-slate-700' : ''">
             <h3 v-if="completionRoles.length > 1" class="font-medium">{{ r.label }}</h3>
             <template v-if="r.a">
@@ -576,7 +578,7 @@ const signatures = computed(() =>
                 <input v-model="f.note_public" type="checkbox" class="accent-brand-700" /> ให้ผู้แจ้งเห็นบันทึกนี้
               </label>
             </div>
-            <p v-if="ticket.completion_required && !completionApproved && !isClosed" class="text-xs text-amber-800 dark:text-amber-300">ต้องมีลายเซ็น ผอ./ผจก. และผู้ช่วยกรรมการผู้จัดการ รับรองผลล่าสุดก่อนปิดงาน</p>
+            <p v-if="ticket.completion_required && !completionApproved && !isClosed" class="text-xs text-amber-800 dark:text-amber-300">{{ completionRoles.length > 1 ? 'ต้องมีลายเซ็น ผอ./ผจก. และผู้ช่วยกรรมการผู้จัดการ รับรองผลล่าสุดก่อนปิดงาน' : 'ต้องมีลายเซ็น ผอ./ผจก. รับรองผลล่าสุดก่อนปิดงาน' }}</p>
             <button class="btn-primary w-full" :disabled="saving || sendingCompletion || purchaseBusy || borrowDeciding" @click="save()">{{ saving ? 'กำลังบันทึก...' : 'บันทึก' }}</button>
             <p v-if="ticket.type === 'repair' && ticket.asset_id && !isClosed" class="text-xs text-slate-500 dark:text-slate-400">
               เมื่อปิดงานเป็น "เสร็จสิ้น" ระบบจะบันทึกประวัติซ่อม (BM) ให้อุปกรณ์อัตโนมัติ
@@ -598,6 +600,7 @@ const signatures = computed(() =>
     <!-- ===== ฉบับพิมพ์ (ใช้ลงนามตามแบบฟอร์ม FM-IT) ===== -->
     <ServiceRequestPrint v-if="ticket.type === 'service'" ref="servicePrint" :ticket="ticket" />
     <DocumentPrint v-else-if="ticket.type==='purchase'&&ticket.print_form&&purchaseDocument" ref="purchasePrint" :document="purchaseDocument" :definition="ticket.print_form" :status-label="approvalBlocked?'รออนุมัติต้นสังกัด':meta?.ticket_statuses[ticket.status]" />
+    <DocumentPrint v-else-if="ticket.type==='email'&&ticket.print_form&&purchaseDocument" ref="purchasePrint" :document="purchaseDocument" :definition="ticket.print_form" :status-label="ticket.status==='done'?'':approvalBlocked?'รอหัวหน้าฝ่าย / ผู้อนุมัติลงนาม':meta?.ticket_statuses[ticket.status]" />
     <article v-else class="hidden text-[13px] leading-relaxed text-black print:block">
       <header class="flex items-start justify-between border-b-2 border-black pb-2">
         <div>

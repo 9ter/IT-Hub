@@ -10,6 +10,13 @@ function ticket_approval_summary(array $ticket): string
 {
     $d=json_decode($ticket['details'] ?: '{}',true);
     if ($ticket['type']==='repair') return (string)($ticket['title'] ?? '');
+    if ($ticket['type']==='email') {
+        $lines=['ขอใช้ E-mail บริษัท'];
+        foreach(['name_th'=>'ชื่อ-นามสกุล (ไทย)','name_en'=>'ชื่อ-นามสกุล (อังกฤษ)','position'=>'ตำแหน่ง'] as $key=>$label) if (!empty($d[$key])) $lines[]=$label.': '.$d[$key];
+        if (!empty($d['company'])) $lines[]='บริษัท: '.(EMAIL_COMPANIES[$d['company']] ?? $d['company']);
+        if (!empty($d['desired_email'])) $lines[]='ชื่อ E-mail ที่ต้องการ: '.(str_contains((string)$d['desired_email'],'@') ? $d['desired_email'] : $d['desired_email'].'@atthasan.com');
+        return implode("\n",$lines);
+    }
     if ($ticket['type']!=='purchase') return implode(', ',array_map(fn($k)=>SERVICE_ACTIONS[$k]??$k,$d['actions']??[]));
     $lines=[purchase_items_text($d),
         'ความต้องการ: '.(!empty($d['urgent'])?'ด่วน':'ไม่ด่วน')];
@@ -113,7 +120,7 @@ function approval_send(int $ticketId, bool $resend = false, ?int $employeeId = n
             $mail->addAddress($a['approver_email'], $a['approver_name']);
             $label = $purchaseExtra?purchase_stage_label($stage):($completionStage ? completion_stage_label($stage) : ticket_approval_role($ticket['type']));
             $mail->Subject = '[IT Hub] ' . ($repairSignoff ? 'ขอลงนามรับรองผลงานซ่อม ' : ($completionStage ? 'ขอลงนามรับรองผลก่อนปิดงาน ' : 'ขอลงนามอนุมัติ ')) . $ticket['ticket_no'];
-            $form = $ticket['type']==='purchase'?'FM-IT-007 Rev.03':($ticket['type']==='repair'?'FM-IT-003 Rev.03':'FM-IT-010 Rev.02');
+            $form = $ticket['type']==='purchase'?'FM-IT-007 Rev.03':($ticket['type']==='repair'?'FM-IT-003 Rev.03':($ticket['type']==='email'?'FM-IT-009 Rev.02':'FM-IT-010 Rev.02'));
             $summary = ticket_approval_summary($ticket);
             $work = $repairSignoff ? "\n\nรายละเอียดการแก้ปัญหาที่ขอรับรอง:\n{$a['resolution_snapshot']}\n\nการลงนามแยกจากสถานะงาน IT และลงนามได้หลังปิดงาน"
                 : ($completionStage ? "\n\nผลการดำเนินการที่ขอรับรองก่อนปิดงาน:\n{$a['resolution_snapshot']}" : '');

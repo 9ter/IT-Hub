@@ -104,6 +104,7 @@ const EMAIL_COMPANIES = [
     'ats' => 'บริษัท อัตถสาร จำกัด',
     'ats_information' => 'บริษัท อัตถสาร จำกัด (INFORMATION)',
     'ats_innovation' => 'บริษัท อัตถสาร จำกัด (INNOVATION)',
+    'ats_hydrovia' => 'บริษัท เอทีเอส ไฮโดรเวีย จำกัด',
 ];
 const PURCHASE_ITEMS = [
     'desktop' => 'คอมพิวเตอร์ตั้งโต๊ะ (Desktop PC)',

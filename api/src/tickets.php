@@ -82,7 +82,7 @@ function create_ticket(array $body, ?array $photo): array
         $in->error('requester_email', 'E-mail ไม่ถูกต้อง');
     }
     [$details, $title] = $def['parse']($in, $asset);
-    $requiresApproval = in_array($type,['service','purchase'],true);
+    $requiresApproval = in_array($type,['service','purchase','email'],true);
     $approver = $requiresApproval ? approval_employee($in) : null;
     // FM-IT-003 has a ผู้แจ้งซ่อม signature but no approval before IT starts work.
     $requesterSignature = ($requiresApproval || $type === 'repair') ? validate_signature($in, 'requester_signature_data', $type === 'repair' ? 'ลายเซ็นผู้แจ้งซ่อม' : 'ลายเซ็นผู้ร้องขอ') : null;
@@ -192,12 +192,12 @@ function ticket_admin(int $id): array
     $ticket['approval'] = approval_for_ticket($id);
     $ticket['requester_signature'] = requester_signature_for_ticket($id);
     $ticket['it_signature'] = it_signature_for_ticket($ticket);
-    $ticket['completion_required'] = $ticket['type'] === 'service' && $ticket['approval'] !== null;
+    $ticket['completion_required'] = completion_gate_stages($ticket['type']) !== [] && $ticket['approval'] !== null;
     $ticket['completion_approval'] = approval_for_ticket($id,'completion');
     $ticket['completion_approval_current'] = completion_matches($ticket['completion_approval'],$ticket);
     $defaults = completion_default_ids($ticket['type']);
     $ticket['default_completion_approver_id'] = $defaults['completion'];
-    if ($ticket['completion_required']) {
+    if ($ticket['completion_required'] && $ticket['type'] === 'service') {
         // FM-IT-010: ผู้ช่วยกรรมการผู้จัดการ signs the same result alongside ผอ./ผจก. before closing.
         $ticket['completion_md_approval'] = approval_for_ticket($id,'completion_md');
         $ticket['completion_md_approval_current'] = completion_matches($ticket['completion_md_approval'],$ticket);
@@ -211,6 +211,8 @@ function ticket_admin(int $id): array
         $history=request_edit_history($id);
         if ($history) $ticket['request_edit_history']=$history;
     }
+    // FM-IT-009 prints on the official form (DocumentPrint) from the ticket itself, like FM-IT-007.
+    if ($ticket['type']==='email') $ticket['print_form']=document_forms()['FM-IT-009'];
     if ($ticket['type']==='purchase') {
         $ticket['request_edit_version']=request_edit_version($ticket);
         $ticket['request_edit_return']=request_edit_latest($id);
@@ -325,11 +327,11 @@ function update_ticket(int $id, array $body, array $admin): array
         if($procurementChanged){$details=json_decode($current['details']?:'{}',true);$details['procurement']=$purchaseFields;$changes['details']=json_encode($details,JSON_UNESCAPED_UNICODE);}
         $reopened = $statusChanged && in_array($current['status'],TICKET_CLOSED_STATUSES,true) && !in_array($newStatus,TICKET_CLOSED_STATUSES,true);
         if ($resultChanged || $reopened || $procurementChanged) $changes['completion_revision'] = (int)$current['completion_revision']+1;
-        if ($ticket['type'] === 'service' && $approval) {
+        if (completion_gate_stages($ticket['type']) && $approval) {
             $effective = [...$current,...$changes];
             if ($newStatus === 'done' && ($statusChanged || $resultChanged)) {
                 if (!completion_all_approved($id,$effective)) {
-                    fail('ต้องมีลายเซ็น ผอ./ผจก. และผู้ช่วยกรรมการผู้จัดการ รับรองผลการดำเนินการล่าสุดก่อนปิดงาน',422,['status'=>'ยังไม่มีลายเซ็นรับรองผลครบสำหรับผลการดำเนินการล่าสุด']);
+                    fail($ticket['type'] === 'service' ? 'ต้องมีลายเซ็น ผอ./ผจก. และผู้ช่วยกรรมการผู้จัดการ รับรองผลการดำเนินการล่าสุดก่อนปิดงาน' : 'ต้องมีลายเซ็น ผอ./ผจก. ฝ่ายสนับสนุนและติดตั้ง รับรองผลการดำเนินการล่าสุดก่อนปิดงาน',422,['status'=>'ยังไม่มีลายเซ็นรับรองผลครบสำหรับผลการดำเนินการล่าสุด']);
                 }
             }
         }

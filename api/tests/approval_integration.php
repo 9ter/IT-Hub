@@ -189,7 +189,8 @@ try {
     $repair = create_ticket([...$repairBody,'requester_signature_data'=>signature()],null);
     verify(!isset($repair['mail_status']), 'Repair signs without an approver email');
     verify(ticket_admin((int)$pdo->query('SELECT MAX(id) FROM tickets')->fetchColumn())['requester_signature']['signature_data'] === signature(), 'Repair stores requester signature');
-    create_ticket(['type'=>'email','requester_name'=>'Test Requester','requester_dept'=>'Test Department','description'=>'Fixture email','name_th'=>'Test','name_en'=>'Test','position'=>'Test','company'=>'ats'],null);
+    rejects(fn()=>create_ticket(['type'=>'email','requester_name'=>'Test Requester','requester_dept'=>'Test Department','description'=>'Fixture email','name_th'=>'Test','name_en'=>'Test','position'=>'Test','company'=>'ats'],null),422);
+    create_ticket(['type'=>'borrow','requester_name'=>'Test Requester','requester_dept'=>'Test Department','description'=>'Fixture borrow','borrow_items'=>[['device_kind'=>'notebook','item'=>'Test Notebook','quantity'=>1]],'start_date'=>date('Y-m-d')],null);
     verify(ticket_admin((int)$pdo->query('SELECT MAX(id) FROM tickets')->fetchColumn())['requester_signature'] === null, 'Unsigned other requests return null signature');
     $forms = [
         ['type'=>'email','name_th'=>'Test Employee','name_en'=>'Test Employee','position'=>'Test Position','company'=>'ats'],

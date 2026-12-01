@@ -155,6 +155,25 @@ try { backup_import_run($roll, $admin, $pr['preview_hash']); throw new RuntimeEx
 check((int)$pdo->query("SELECT COUNT(*) FROM server_backups WHERE backup_date = '2026-12-04'")->fetchColumn() === 0, 'failed import rolled back');
 check(!$pdo->inTransaction(), 'no open transaction');
 
+// --- Export Excel: original layout, all text, Import reads it back with nothing to add or change
+$pdo->exec("ALTER TABLE server_backups DROP CONSTRAINT chk_test");
+$exp = tempnam(sys_get_temp_dir(), 'bk-exp-');
+$ex = backup_export_rows(['year' => '2569']);
+check(array_keys($ex['years']) === [2569] && count($ex['years'][2569]) === count(backup_get(['year' => '2569'])['rows']), 'export rows = year rows');
+backup_export_build($ex, $exp);
+$book = document_import_read($exp);
+$c6 = $book['sheets'][0]['cells'];
+check($book['sheets'][0]['name'] === '2569' && is_numeric($c6['A6']) && document_import_date_text($c6['A6']) === substr($ex['years'][2569][0]['backup_date'], 8, 2) . '/' . substr($ex['years'][2569][0]['backup_date'], 5, 2) . '/2569', 'sheet per year, date cell (พ.ศ. serial like the original) from row 6');
+check($c6['A4'] === 'ว/ด/ป' && $c6['E4'] === 'แหล่งจัดเก็บข้อมูลสำรอง' && $c6['E5'] === 'ชื่ออุปกรณ์' && str_contains($c6['A2'], 'ประจำปี') && str_contains($c6['A2'], '2569'), 'original form headers');
+check($ex['years'][2569][0]['started_at'] === null || document_import_time_text($c6['H6']) === $ex['years'][2569][0]['started_at'], 'time cell = day fraction');
+$rt = backup_import_run($exp, $admin);
+check($rt['summary']['add'] === 0 && $rt['summary']['differs'] === 0 && $rt['summary']['errors'] === 0 && $rt['summary']['same'] === count($ex['years'][2569]), 'exported file re-imports unchanged');
+$all = backup_export_rows(['year' => 'all']);
+check(count($all['years']) >= 1 && array_sum(array_map('count', $all['years'])) === (int)$pdo->query('SELECT COUNT(*) FROM server_backups')->fetchColumn(), 'export all years');
+check(backup_export_rows(['year' => '2569', 'server' => 'ไม่มี'])['years'] === [2569 => []], 'server filter + empty year sheet');
+fails(fn() => backup_export_rows(['year' => '99']), 422, 'export bad year');
+@unlink($exp);
+
 // --- real files, read-only: the original workbook parses without errors
 $real = __DIR__ . '/../../FM-IT/FM-IT-005 รายงานการ BACK UP ข้อมูล.xlsx';
 if (is_file($real)) {

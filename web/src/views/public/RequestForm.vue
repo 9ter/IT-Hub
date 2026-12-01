@@ -18,7 +18,7 @@ const route = useRoute()
 const type = computed(() => props.type as TicketType)
 const def = computed(() => meta.value!.ticket_types[type.value])
 const serviceActions = computed(() => Object.entries(meta.value!.service_actions).filter(([key]) => !meta.value!.service_actions_retired?.includes(key)))
-const requiresApproval = computed(() => type.value==='service'||type.value==='purchase')
+const requiresApproval = computed(() => type.value==='service'||type.value==='purchase'||type.value==='email')
 // FM-IT-003 has a ผู้แจ้งซ่อม signature without an approver before IT starts work.
 const requiresSignature = computed(() => requiresApproval.value || type.value==='repair')
 const signerRole = computed(() => type.value==='repair' ? 'ผู้แจ้งซ่อม' : 'ผู้ร้องขอ')
@@ -40,7 +40,7 @@ async function loadApprovers() {
   try { approvers.value = await api.get<Approver[]>('/approvers') }
   catch (e) { approverError.value = (e as Error).message }
 }
-watch(type, (t) => { if (t === 'service'||t==='purchase') loadApprovers() }, { immediate: true })
+watch(requiresApproval, (needed) => { if (needed) loadApprovers() }, { immediate: true })
 const approverCompanyLabel = (a: Approver) => (a.companies || [a.company]).join(' / ')
 /** ผู้อนุมัติของบริษัทที่เลือกก่อน (ถ้าบริษัทนั้นไม่มีผู้อนุมัติเลย แสดงทั้งหมดเหมือนเดิม) */
 const approverChoices = computed(() => {
@@ -75,7 +75,7 @@ const f = reactive({
   // email
   name_th: '',
   name_en: '',
-  company: selectedCompany.value?.code === 'ATSINNO' ? 'ats_innovation' : 'ats',
+  company: ({ ATSINNO: 'ats_innovation', ATSHYDRO: 'ats_hydrovia' } as Record<string, string>)[selectedCompany.value?.code || ''] || 'ats',
   desired_email: '',
   // borrow
   borrow_items: [{device_kind:'',item:'',quantity:1}],
@@ -195,7 +195,7 @@ function payload() {
     case 'service':
       return { ...common, requester_signature_data: f.requester_signature_data, position: f.position, device_kind: f.device_kind, actions: f.actions, os_target: f.os_target, other_text: f.other_text, approver_id: f.approver_id }
     case 'email':
-      return { ...common, name_th: f.name_th, name_en: f.name_en, position: f.position, company: f.company, desired_email: f.desired_email, approver_name: f.approver_name }
+      return { ...common, name_th: f.name_th, name_en: f.name_en, position: f.position, company: f.company, desired_email: f.desired_email, requester_signature_data: f.requester_signature_data, approver_id: f.approver_id }
     case 'borrow':
       return { ...common, borrow_items: f.borrow_items, start_date: f.start_date, end_date: f.end_date }
     case 'purchase':
@@ -559,10 +559,6 @@ const inputClass = (k: string) => ['input', err(k) && 'input-error']
             <p v-if="approverError" class="field-error">{{ approverError }} <button type="button" class="underline" @click="loadApprovers">โหลดรายชื่อใหม่</button></p>
             <p v-else-if="!approverChoices.length" class="mt-1 text-sm text-amber-700 dark:text-amber-300">ยังไม่มีผู้อนุมัติ กรุณาติดต่อ IT เพื่อจัดการข้อมูลพนักงาน</p>
             <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">เมื่อส่งคำขอ ระบบจะส่งอีเมลให้ผู้ที่เลือกตรวจสอบและลงลายเซ็นก่อน IT ดำเนินการ</p>
-          </div>
-          <div v-if="type === 'email'">
-            <label class="label" for="approver_name">หัวหน้าฝ่าย / ผู้อนุมัติ</label>
-            <input id="approver_name" v-model="f.approver_name" class="input" />
           </div>
         </div>
         <label class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">

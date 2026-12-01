@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emailAddress } from '@/emailPrint'
 import SignatureImage from '@/components/SignatureImage.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -10,7 +11,7 @@ import { meta } from '@/store'
 import { purchaseItemLabels } from '@/requestEdits'
 
 interface Document {
-  type?: 'service'|'purchase'|'repair'
+  type?: 'service'|'purchase'|'repair'|'email'
   stage: string; resolution_snapshot: string | null
   approval_role?:string; purchase_fields?: Record<string,string|null>
   ticket_no: string; title: string; description: string; details: string
@@ -27,6 +28,7 @@ const isPurchase = computed(()=>doc.value?.type==='purchase')
 const isPurchaseSigning=computed(()=>isPurchase.value&&doc.value?.stage.startsWith('purchase_'))
 // FM-IT-003: ผอ./ผจก. signs the repair result; it never blocks or changes the IT status.
 const isRepair = computed(() => doc.value?.type === 'repair')
+const isEmail = computed(() => doc.value?.type === 'email')
 const signerLabel = computed(() => doc.value?.approval_role||(isCompletion.value ? 'ผอ./ผจก. ฝ่ายสนับสนุนและติดตั้ง' : isPurchase.value?'ผู้มีอำนาจอนุมัติต้นสังกัด (หน./ผจก.)':'หัวหน้าฝ่าย / ผู้อนุมัติ'))
 const loading = ref(true)
 const error = ref('')
@@ -77,7 +79,7 @@ async function submit() {
 <template>
   <PublicShell>
     <h1 class="mb-2 text-xl font-bold">ลงนาม{{ signerLabel }}</h1>
-    <p class="mb-5 text-sm text-slate-500 dark:text-slate-400">{{isPurchase?'ใบขอซื้อครุภัณฑ์คอมพิวเตอร์ · FM-IT-007 Rev.03':isRepair?'ใบแจ้งซ่อมเครื่องคอมพิวเตอร์ · FM-IT-003 Rev.03':'แบบฟอร์มร้องขอดำเนินการด้าน IT · FM-IT-010 Rev.02'}}</p>
+    <p class="mb-5 text-sm text-slate-500 dark:text-slate-400">{{isPurchase?'ใบขอซื้อครุภัณฑ์คอมพิวเตอร์ · FM-IT-007 Rev.03':isRepair?'ใบแจ้งซ่อมเครื่องคอมพิวเตอร์ · FM-IT-003 Rev.03':isEmail?'แบบฟอร์มขอใช้ E-mail บริษัท · FM-IT-009 Rev.02':'แบบฟอร์มร้องขอดำเนินการด้าน IT · FM-IT-010 Rev.02'}}</p>
     <p v-if="loading" class="card p-6">กำลังโหลดคำขอ...</p>
     <p v-else-if="error" class="rounded-xl bg-red-50 dark:bg-red-900/40 p-5 text-red-700 dark:text-red-300">{{ error }}</p>
     <section v-else-if="result" class="card space-y-3 p-6 text-center">
@@ -94,12 +96,20 @@ async function submit() {
         <p><b>วันที่:</b> {{ fmtDateTime(doc.ticket_created_at) }}</p>
         <p v-if="doc.asset_code"><b>อุปกรณ์:</b> {{ doc.asset_code }} {{ doc.asset_model }}</p>
         <p v-if="details.device_kind"><b>ประเภท:</b> {{ meta?.device_kinds[details.device_kind] || details.device_kind }}</p>
-        <p v-if="details.position"><b>ตำแหน่งผู้ร้องขอ:</b> {{ details.position }}</p>
+        <p v-if="details.position && !isEmail"><b>ตำแหน่งผู้ร้องขอ:</b> {{ details.position }}</p>
         <div v-if="isPurchase"><b>ประเภทอุปกรณ์ที่ขอซื้อ:</b><ul class="ml-5 list-disc"><li v-for="item in purchaseItemLabels(details.items,details.item_quantities,details.item_details,details.item_other)" :key="item">{{item}}</li></ul></div>
         <template v-else-if="isRepair">
           <p><b>ประเภทงาน:</b> {{ details.job_type === 'general' ? 'งานทั่วไป' : 'งานซ่อม' }}</p>
           <p v-if="details.equipment" class="[overflow-wrap:anywhere]"><b>อุปกรณ์ที่เสีย:</b> {{ details.equipment }}</p>
           <p v-if="details.found_at"><b>วันเวลาที่พบปัญหา:</b> {{ fmtDateTime(details.found_at) }}</p>
+        </template>
+        <template v-else-if="isEmail">
+          <p class="font-semibold">ขอใช้ E-mail บริษัท สำหรับ</p>
+          <p class="[overflow-wrap:anywhere]"><b>ชื่อ-นามสกุล (ไทย):</b> {{ details.name_th }}</p>
+          <p class="[overflow-wrap:anywhere]"><b>ชื่อ-นามสกุล (อังกฤษ):</b> {{ details.name_en }}</p>
+          <p v-if="details.position" class="[overflow-wrap:anywhere]"><b>ตำแหน่ง:</b> {{ details.position }}</p>
+          <p v-if="details.company"><b>บริษัท:</b> {{ meta?.email_companies[details.company] || details.company }}</p>
+          <p v-if="details.desired_email" class="[overflow-wrap:anywhere]"><b>ชื่อ E-mail ที่ต้องการ:</b> {{ emailAddress(details.desired_email) }}</p>
         </template>
         <div v-else><b>ต้องการให้ดำเนินการ:</b><ul class="ml-5 list-disc"><li v-for="action in details.actions" :key="action">{{ meta?.service_actions[action] || action }}</li></ul></div>
         <template v-if="isPurchase">

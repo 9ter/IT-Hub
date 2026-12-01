@@ -44,6 +44,12 @@ function completion_stage(string $stage): bool
     return $stage === 'completion' || $stage === 'completion_md';
 }
 
+/** Result sign-offs that gate closing: FM-IT-010 ผอ./ผจก. + ผู้ช่วยกรรมการผู้จัดการ, FM-IT-009 ผอ./ผจก. only. */
+function completion_gate_stages(string $type): array
+{
+    return $type === 'service' ? ['completion','completion_md'] : ($type === 'email' ? ['completion'] : []);
+}
+
 /** FM-IT-010 needs ผอ./ผจก. and ผู้ช่วยกรรมการผู้จัดการ before closing; FM-IT-003 only the optional ผอ./ผจก. */
 function completion_stage_label(string $stage): string
 {
@@ -53,15 +59,16 @@ function completion_stage_label(string $stage): string
 /** FM-IT-010 default signers follow the FM-IT-007 defaults (ผอ. and ผู้ช่วยกรรมการผู้จัดการ); FM-IT-003 keeps its own. */
 function completion_default_ids(string $type): array
 {
-    if ($type !== 'service') return ['completion' => completion_default_approver_id()];
+    if ($type !== 'service' && $type !== 'email') return ['completion' => completion_default_approver_id()];
     $p = purchase_default_approver_ids();
+    if ($type === 'email') return ['completion' => $p['director'] ?? null];
     return ['completion' => $p['director'] ?? null, 'completion_md' => $p['md'] ?? null];
 }
 
-/** Both FM-IT-010 sign-offs approved for the exact result/revision about to be closed. */
+/** Every closing sign-off (FM-IT-010 both, FM-IT-009 ผอ./ผจก.) approved for the exact result/revision about to be closed. */
 function completion_all_approved(int $id, array $ticket): bool
 {
-    foreach (['completion','completion_md'] as $stage) {
+    foreach (completion_gate_stages($ticket['type']) as $stage) {
         $a = approval_for_ticket($id,$stage);
         if (($a['status'] ?? '') !== 'approved' || !completion_matches($a,$ticket)) return false;
     }
@@ -89,9 +96,9 @@ function completion_request(int $id, array $body, array $admin): array
         $s->execute([$id]);
         $ticket = $s->fetch() ?: fail('ไม่พบคำขอ',404);
         $optional = completion_optional($ticket);
-        if ($ticket['type'] !== 'service' && !$optional) fail('ขั้นตอนนี้ใช้กับคำขอ FM-IT-010 และใบแจ้งซ่อม FM-IT-003',422);
+        if (!completion_gate_stages($ticket['type']) && !$optional) fail('ขั้นตอนนี้ใช้กับคำขอ FM-IT-010, FM-IT-009 และใบแจ้งซ่อม FM-IT-003',422);
         $employees = ['completion' => $employee];
-        if (!$optional) {
+        if ($ticket['type'] === 'service') {
             // Old tabs send no md_approver_id: fall back to the default ผู้ช่วยกรรมการผู้จัดการ.
             $mdId = $mdRaw ?? (completion_default_ids('service')['completion_md'] ?? null);
             $mdIn = new Input(['approver_id' => $mdId]);
@@ -125,7 +132,7 @@ function completion_request(int $id, array $body, array $admin): array
         }
         if (!$sends) {
             $allSigned = !in_array('pending',array_column($plan,'state'),true);
-            fail($allSigned ? ($optional ? 'ผอ./ผจก. ลงนามรับรองผลนี้แล้ว' : 'ลงนามรับรองผลนี้ครบแล้ว สามารถปิดงานได้') : 'ตำแหน่งที่เลือกรอลงนามอยู่แล้ว',409);
+            fail($allSigned ? ($optional ? 'ผอ./ผจก. ลงนามรับรองผลนี้แล้ว' : (count($employees) > 1 ? 'ลงนามรับรองผลนี้ครบแล้ว สามารถปิดงานได้' : 'ผอ./ผจก. ลงนามรับรองผลนี้แล้ว สามารถปิดงานได้')) : 'ตำแหน่งที่เลือกรอลงนามอยู่แล้ว',409);
         }
         foreach ($sends as $stage => $resend) {
             $latest = $plan[$stage]['latest'];

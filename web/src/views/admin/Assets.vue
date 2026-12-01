@@ -148,6 +148,14 @@ async function printFm001(g: Group) {
   }
 }
 
+/** Excel in the original FM-IT-001 layout (one Sheet per company table); Import Excel reads it back. */
+const apiBase = `${import.meta.env.BASE_URL}api`
+function exportUrl(g?: Group) {
+  const p = new URLSearchParams(activeFilters())
+  if (g) { p.set('company', g.company); p.set('code_group', g.codeGroup) }
+  return `${apiBase}/admin/assets/export?${p}`
+}
+
 const statusTone: Record<string, string> = {
   active: 'bg-emerald-50 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300',
   repair: 'bg-amber-50 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300',
@@ -164,6 +172,7 @@ const grandTotal = computed(() => visibleGroups.value.every((g) => g.result) ? v
     <h1 class="text-2xl font-bold">ทะเบียนอุปกรณ์</h1>
     <div class="flex flex-wrap gap-2">
       <button class="btn-secondary" @click="showImport = true"><Icon name="upload" :size="16" /> Import Excel</button>
+      <a class="btn-secondary" :href="exportUrl()" title="ดาวน์โหลด Excel แบบฟอร์ม FM-IT-001 ทุกตารางตามตัวกรอง (Sheet ละตาราง)"><Icon name="download" :size="16" /> Export Excel</a>
       <RouterLink :to="{name:'document-new',query:{form:'FM-IT-001',company:filters.company||'ATS'}}" class="btn-secondary">เอกสาร FM-IT-001</RouterLink>
       <button class="btn-secondary" @click="printQr()"><Icon name="qr" :size="16" /> พิมพ์ QR {{ selected.size ? `(${selected.size})` : 'ตามตัวกรอง' }}</button>
       <RouterLink :to="{ name: 'asset-new' }" class="btn-primary"><Icon name="plus" :size="16" /> เพิ่มอุปกรณ์</RouterLink>
@@ -203,9 +212,14 @@ const grandTotal = computed(() => visibleGroups.value.every((g) => g.result) ? v
         <h2 :id="`assets-${g.key}`" class="font-semibold">{{ g.title }} <span v-if="g.result" class="text-sm font-normal text-slate-500 dark:text-slate-400">({{ g.result.total }})</span></h2>
         <p class="text-xs text-slate-500 dark:text-slate-400">{{ g.note }}</p>
       </div>
-      <button type="button" class="btn-secondary px-3 py-2 text-sm" :disabled="!!fmPrinting || !g.result?.total" :aria-label="`พิมพ์ FM-IT-001 ${g.title}`" @click="printFm001(g)">
-        <Icon name="printer" :size="16" /> {{ fmPrinting === g.key ? 'กำลังเตรียม...' : 'พิมพ์ FM-IT-001' }}
-      </button>
+      <div class="flex flex-wrap gap-2">
+        <a class="btn-secondary px-3 py-2 text-sm" :href="exportUrl(g)" :title="`ดาวน์โหลด Excel แบบฟอร์ม FM-IT-001 ${g.title}`" :aria-label="`Export Excel ${g.title}`">
+          <Icon name="download" :size="16" /> Excel
+        </a>
+        <button type="button" class="btn-secondary px-3 py-2 text-sm" :disabled="!!fmPrinting || !g.result?.total" :aria-label="`พิมพ์ FM-IT-001 ${g.title}`" @click="printFm001(g)">
+          <Icon name="printer" :size="16" /> {{ fmPrinting === g.key ? 'กำลังเตรียม...' : 'พิมพ์ FM-IT-001' }}
+        </button>
+      </div>
     </div>
     <div class="table-wrap">
       <table class="table [&_td]:px-3 [&_th]:px-3">
