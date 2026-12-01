@@ -8,11 +8,12 @@ import { todayInput,fmtDateTime } from '@/format'
 import { documentStateLabel,type DocumentDefinition,type ITDocument,type DocumentField } from '@/documents'
 import DocumentInput from '@/components/DocumentInput.vue'
 import DocumentPrint from '@/components/DocumentPrint.vue'
+import { ASSET_COMPANIES,ASSET_COMPANY_NAMES,isAssetCompany } from '@/companies'
 const route=useRoute(),router=useRouter()
 const forms=ref<Record<string,DocumentDefinition>>({}),people=ref<Employee[]>([]),admins=ref<AdminRow[]>([])
 const doc=ref<ITDocument|null>(null),error=ref(''),busy=ref(false),loaded=ref(false),dirty=ref(false),preview=ref(false),consent=ref(false)
 const errors=ref<Record<string,string>>({}),printRef=ref<InstanceType<typeof DocumentPrint>|null>(null)
-const assetCompany=ref('ATS'),signDecision=ref('approved'),signNote=ref('')
+const assetCompany=ref<string>('ATS'),signDecision=ref('approved'),signNote=ref('')
 const def=computed(()=>doc.value?forms.value[doc.value.form_code]:undefined)
 const isRecord=computed(()=>!!def.value?.record)
 const editable=computed(()=>doc.value && !doc.value.deleted && ['draft','in_progress'].includes(doc.value.status))
@@ -27,7 +28,7 @@ const templateUrl=computed(()=>`${import.meta.env.BASE_URL}api/admin/document-te
 function fieldDisabled(f:DocumentField){return !editable.value || (requestLocked.value&&f.phase==='request') || (isRecord.value&&f.key!=='notes')}
 watch(()=>route.fullPath,async()=>{
   loaded.value=false;error.value='';doc.value=null;dirty.value=false;consent.value=false
-  assetCompany.value=route.query.company==='INNO'?'INNO':'ATS';signDecision.value='approved';signNote.value=''
+  assetCompany.value=isAssetCompany(route.query.company)?route.query.company:'ATS';signDecision.value='approved';signNote.value=''
   try{
     const [catalog,employees,accounts]=await Promise.all([api.get<{forms:Record<string,DocumentDefinition>}>('/admin/document-forms'),api.get<Employee[]>('/admin/employees'),api.get<AdminRow[]>('/admin/admins')])
     forms.value=catalog.forms;people.value=employees.filter(e=>e.is_active&&e.email);admins.value=accounts.filter(a=>a.is_active)
@@ -36,7 +37,7 @@ watch(()=>route.fullPath,async()=>{
       const code=typeof route.query.form==='string'&&forms.value[route.query.form]?route.query.form:'FM-IT-011'
       const definition=forms.value[code]!
       if(definition.record){await router.replace({name:'request',params:{type:'borrow'}});return}
-      doc.value={id:0,document_no:'(ฉบับร่างใหม่)',form_code:code,title:definition.title,document_date:todayInput(),company:code==='FM-IT-007.1'||route.query.company==='INNO'?'บริษัท อัตถสาร อินโนเวชั่น จำกัด':'บริษัท อัตถสาร จำกัด',status:'draft',version:1,data:{fields:{},rows:[],signers:{}},source_note:null,updated_at:'',signatures:[],logs:[]}
+      doc.value={id:0,document_no:'(ฉบับร่างใหม่)',form_code:code,title:definition.title,document_date:todayInput(),company:code==='FM-IT-007.1'?ASSET_COMPANY_NAMES.INNO:isAssetCompany(route.query.company)?ASSET_COMPANY_NAMES[route.query.company]:ASSET_COMPANY_NAMES.ATS,status:'draft',version:1,data:{fields:{},rows:[],signers:{}},source_note:null,updated_at:'',signatures:[],logs:[]}
       const f=doc.value.data.fields
       if(definition.fields.some(c=>c.key==='year'))f.year=String(new Date().getFullYear()+543)
       if(definition.record){doc.value.document_no='(บันทึกใหม่)';f.start_date=todayInput();doc.value.data.rows=[newRecordRow()]}
@@ -53,7 +54,7 @@ async function prefill(){
     const d=await api.get<{data:ITDocument['data'];source_note:string;company?:string}>('/admin/document-prefill',{form_code:doc.value.form_code,company:doc.value.form_code==='FM-IT-001'?assetCompany.value:undefined,ticket_id:String(route.query.ticket||''),asset_id:String(route.query.asset||'')})
     doc.value.data.fields={...doc.value.data.fields,...d.data.fields};doc.value.data.rows=d.data.rows.map(row=>isRecord.value?{...row,issuer:auth.admin?.display_name||''}:row);doc.value.source_note=d.source_note;dirty.value=true
     if(d.company)doc.value.company=d.company // บริษัทที่ผู้ร้องขอเลือกในใบงานต้นทาง
-    if(doc.value.form_code==='FM-IT-001')doc.value.company=assetCompany.value==='INNO'?'บริษัท อัตถสาร อินโนเวชั่น จำกัด':assetCompany.value==='ATS'?'บริษัท อัตถสาร จำกัด':'บริษัท อัตถสาร จำกัด / บริษัท อัตถสาร อินโนเวชั่น จำกัด'
+    if(doc.value.form_code==='FM-IT-001')doc.value.company=isAssetCompany(assetCompany.value)?ASSET_COMPANY_NAMES[assetCompany.value]:Object.values(ASSET_COMPANY_NAMES).join(' / ')
   }catch(e){error.value=(e as Error).message}
 }
 function newRecordRow(){return {quantity:'1',date:doc.value?.data.fields.start_date||todayInput(),issuer:auth.admin?.display_name||''}}
@@ -114,9 +115,10 @@ async function print(){if(!doc.value)return;if(dirty.value||!doc.value.id){error
           <div class="grid gap-4 sm:grid-cols-2"><div v-for="f in def.fields.filter(f=>f.phase===stage)" :key="f.key" :class="['textarea','multiselect'].includes(f.type)?'sm:col-span-2':''"><label :for="`doc-${f.key}`" class="label">{{f.label}} <span v-if="f.required" class="text-red-500 dark:text-red-400">*</span></label><DocumentInput :id="`doc-${f.key}`" v-model="doc.data.fields[f.key]" :field="f" :disabled="fieldDisabled(f)" /><p v-if="errors[f.key]" class="field-error">{{errors[f.key]}}</p></div></div>
         </section>
         <section v-if="def.columns.length" class="card p-5">
-          <div class="mb-4 flex flex-wrap items-center gap-3"><h2 class="flex-1 font-semibold">รายการในเอกสาร ({{doc.data.rows.length}})</h2><template v-if="doc.form_code==='FM-IT-001'&&doc.status==='draft'"><select v-model="assetCompany" class="input sm:w-44" aria-label="บริษัทที่ดึงทะเบียน"><option value="ATS">ATS</option><option value="INNO">INNO</option><option value="">ทุกบริษัท</option></select><button type="button" class="btn-secondary" :disabled="busy" @click="prefill">ดึงทะเบียนอุปกรณ์ปัจจุบัน</button></template><button v-if="editable&&!requestLocked&&!isRecord" type="button" class="btn-secondary" @click="addRow">+ เพิ่มแถว</button></div>
+          <div class="mb-4 flex flex-wrap items-center gap-3"><h2 class="flex-1 font-semibold">รายการในเอกสาร ({{doc.data.rows.length}})</h2><template v-if="doc.form_code==='FM-IT-001'&&doc.status==='draft'"><select v-model="assetCompany" class="input sm:w-44" aria-label="บริษัทที่ดึงทะเบียน"><option v-for="c in ASSET_COMPANIES" :key="c" :value="c">{{c}}</option><option value="">ทุกบริษัท</option></select><button type="button" class="btn-secondary" :disabled="busy" @click="prefill">ดึงทะเบียนอุปกรณ์ปัจจุบัน</button></template><button v-if="editable&&!requestLocked&&!isRecord" type="button" class="btn-secondary" @click="addRow">+ เพิ่มแถว</button></div>
           <p v-if="doc.form_code==='FM-IT-005'" class="mb-3 rounded-xl bg-amber-50 dark:bg-amber-900/30 p-3 text-sm text-amber-800 dark:text-amber-300">FM-IT-005 ใช้หน้า <RouterLink :to="{name:'backups',query:doc.data.fields.year?{year:String(doc.data.fields.year)}:{}}" class="font-semibold underline">รายงาน Backup Server</RouterLink> แล้ว (ข้อมูลฉบับร่างนี้ถูกย้ายไปที่นั่น) บันทึกครั้งต่อไปที่หน้านั้น เอกสารนี้เก็บไว้อ้างอิงเท่านั้น</p>
           <p v-if="doc.form_code==='FM-IT-002'" class="mb-3 rounded-xl bg-amber-50 dark:bg-amber-900/30 p-3 text-sm text-amber-800 dark:text-amber-300">FM-IT-002 ใช้หน้า <RouterLink :to="{name:'inspections',query:doc.data.fields.year?{year:String(doc.data.fields.year)}:{}}" class="font-semibold underline">ใบตรวจสอบโครงสร้างพื้นฐาน</RouterLink> แล้ว (ข้อมูลฉบับร่างนี้ถูกย้ายไปที่นั่น) เอกสารนี้เก็บไว้อ้างอิงเท่านั้น</p>
+          <p v-if="doc.form_code==='FM-IT-006'" class="mb-3 rounded-xl bg-amber-50 dark:bg-amber-900/30 p-3 text-sm text-amber-800 dark:text-amber-300">FM-IT-006 ใช้หน้า <RouterLink :to="{name:'maintenance-plan',query:doc.data.fields.year?{year:String(doc.data.fields.year)}:{}}" class="font-semibold underline">แผนบำรุงรักษา / สำรองข้อมูล</RouterLink> แล้ว (ข้อมูล P/A จาก Excel ถูกย้ายไปที่นั่น) ตรวจประจำเดือนที่หน้านั้น เอกสารนี้เก็บไว้อ้างอิงเท่านั้น</p>
           <p v-if="doc.form_code==='FM-IT-002'" class="mb-3 text-sm text-slate-500 dark:text-slate-400">ผลแต่ละเดือน: / ปกติ · X ผิดปกติ · ✓ แก้ไขแล้ว ช่องว่างหมายถึงยังไม่บันทึกผล</p>
           <p v-if="doc.form_code==='FM-IT-006'" class="mb-3 text-sm text-slate-500 dark:text-slate-400">กรอกแต่ละเดือน เช่น P:1,3 A:1 (P = แผน, A = ทำจริง; สัปดาห์ 1: วันที่ 1–7, 2: 8–14, 3: 15–21, 4: 22–31)</p>
           <div v-if="isRecord" class="space-y-5">

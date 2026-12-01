@@ -195,7 +195,14 @@ function ticket_admin(int $id): array
     $ticket['completion_required'] = $ticket['type'] === 'service' && $ticket['approval'] !== null;
     $ticket['completion_approval'] = approval_for_ticket($id,'completion');
     $ticket['completion_approval_current'] = completion_matches($ticket['completion_approval'],$ticket);
-    $ticket['default_completion_approver_id'] = completion_default_approver_id();
+    $defaults = completion_default_ids($ticket['type']);
+    $ticket['default_completion_approver_id'] = $defaults['completion'];
+    if ($ticket['completion_required']) {
+        // FM-IT-010: ผู้ช่วยกรรมการผู้จัดการ signs the same result alongside ผอ./ผจก. before closing.
+        $ticket['completion_md_approval'] = approval_for_ticket($id,'completion_md');
+        $ticket['completion_md_approval_current'] = completion_matches($ticket['completion_md_approval'],$ticket);
+        $ticket['default_completion_md_approver_id'] = $defaults['completion_md'];
+    }
     if ($ticket['type']==='borrow') {
         $ticket['borrow_approval']=borrow_approval_for_ticket($ticket);
         $ticket['details']['borrow_items']=borrow_items_for_details($ticket['details']);
@@ -321,9 +328,8 @@ function update_ticket(int $id, array $body, array $admin): array
         if ($ticket['type'] === 'service' && $approval) {
             $effective = [...$current,...$changes];
             if ($newStatus === 'done' && ($statusChanged || $resultChanged)) {
-                $completion = approval_for_ticket($id,'completion');
-                if (($completion['status'] ?? '') !== 'approved' || !completion_matches($completion,$effective)) {
-                    fail('ต้องขอลายเซ็น ผอ./ผจก. รับรองผลการดำเนินการล่าสุดก่อนปิดงาน',422,['status'=>'ยังไม่มีลายเซ็น ผอ./ผจก. สำหรับผลการดำเนินการล่าสุด']);
+                if (!completion_all_approved($id,$effective)) {
+                    fail('ต้องมีลายเซ็น ผอ./ผจก. และผู้ช่วยกรรมการผู้จัดการ รับรองผลการดำเนินการล่าสุดก่อนปิดงาน',422,['status'=>'ยังไม่มีลายเซ็นรับรองผลครบสำหรับผลการดำเนินการล่าสุด']);
                 }
             }
         }

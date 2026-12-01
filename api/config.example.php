@@ -37,6 +37,7 @@ return [
     'public_submit_limit' => 10,
     'completion_default_approver_name' => 'สมไชย อักษร',
     // ผู้รับอีเมลเริ่มต้นของลายเซ็นจัดซื้อ FM-IT-007 (director / purchasing / md)
+    // FM-IT-010 ใช้ director / md ชุดเดียวกันนี้ ส่วน completion_default_approver_name ใช้กับ FM-IT-003
     'purchase_default_approver_names' => ['director' => 'วิศวะนนท์ อรุณเจริญพร', 'md' => 'สมไชย อักษร'],
 
     // Credentials belong only in the ignored local config.php.

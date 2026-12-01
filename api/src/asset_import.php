@@ -82,7 +82,7 @@ function asset_import_read(string $path): array
         $rows = []; $cellCount = 0;
         foreach ($sheets as $sheet) {
             $name = (string)$sheet->attributes()['name'];
-            if (!preg_match('/\b(ATS|INNO)\b/i', $name, $company)) continue;
+            if (!preg_match('/\b(ATS|INNO|HYDRO)\b/i', $name, $company)) continue;
             $rid = (string)$sheet->attributes('http://schemas.openxmlformats.org/officeDocument/2006/relationships')['id'];
             if (!isset($relations[$rid])) fail('ไม่พบข้อมูล Sheet ภายใน Excel', 422);
             $xml = asset_import_xml($zip, $relations[$rid]);
@@ -138,7 +138,7 @@ function asset_import_read(string $path): array
             }
             if (!$header) fail("Sheet $name: ไม่พบหัวตาราง FM-IT-001", 422);
         }
-        if (!$rows) fail('ไม่พบรายการอุปกรณ์ กรุณาใช้ Sheet ที่มีชื่อ ATS หรือ INNO และหัวตาราง FM-IT-001', 422);
+        if (!$rows) fail('ไม่พบรายการอุปกรณ์ กรุณาใช้ Sheet ที่มีชื่อ ATS, INNO หรือ HYDRO และหัวตาราง FM-IT-001', 422);
         return $rows;
     } finally { $zip->close(); }
 }
@@ -202,10 +202,13 @@ function asset_import_plan(array $rows, array $assets, array $categories): array
             if ($category !== null) $data['category_id'] = $categoryIds[$category] ?? fail('ไม่พบหมวด ' . $category . ' ในระบบ', 422);
             if ($data['category_id'] === null) fail('กรุณาระบุ Type เป็น Notebook, Computer หรือ AIO สำหรับรายการใหม่', 422);
             if (preg_match('/[\/,]\s*([A-Za-z][A-Za-z0-9-]{1,49})\s*$/D', $type, $host)) $data['hostname'] = strtoupper($host[1]);
-            $notes = $data['notes'] ?? '';
+            // Columns I/J are mirrored as written (blank clears), so the register page matches the file.
+            $data['asset_type'] = $type !== '' ? $type : null;
+            $data['remark'] = $source['source_notes'];
+            // Earlier imports copied I/J into notes; those lines now live in asset_type/remark.
+            $notes = implode("\n", array_filter(explode("\n", (string)($data['notes'] ?? '')),
+                fn(string $line): bool => !preg_match('/^(หมายเหตุจากทะเบียน|Type ตามต้นฉบับ): /u', $line)));
             $extra = [];
-            if ($source['source_notes']) $extra[] = 'หมายเหตุจากทะเบียน: ' . $source['source_notes'];
-            if (preg_match('/[ก-๙]|\b\d{4}\b/u', $type)) $extra[] = 'Type ตามต้นฉบับ: ' . $type;
             if ($old && $old['asset_code'] !== $code) $extra[] = 'รหัสก่อนปรับทะเบียน FM-IT-001: ' . $old['asset_code'];
             foreach ($extra as $text) if (!str_contains("\n" . $notes . "\n", "\n" . $text . "\n")) $notes .= ($notes !== '' ? "\n" : '') . $text;
             $data['notes'] = $notes !== '' ? $notes : null;
@@ -293,10 +296,10 @@ function asset_import_template(): never
     try {
         $zip = new ZipArchive();
         if ($zip->open($path, ZipArchive::OVERWRITE) !== true) fail('ไม่สามารถสร้างไฟล์ตัวอย่างได้', 503);
-        $zip->addFromString('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
+        $zip->addFromString('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
         $zip->addFromString('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
-        $zip->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="FM-IT-001 (ATS)" sheetId="1" r:id="rId1"/><sheet name="FM-IT-001 (INNO)" sheetId="2" r:id="rId2"/></sheets></workbook>');
-        $zip->addFromString('xl/_rels/workbook.xml.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>');
+        $zip->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="FM-IT-001 (ATS)" sheetId="1" r:id="rId1"/><sheet name="FM-IT-001 (INNO)" sheetId="2" r:id="rId2"/><sheet name="FM-IT-001 (HYDRO)" sheetId="3" r:id="rId3"/></sheets></workbook>');
+        $zip->addFromString('xl/_rels/workbook.xml.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/></Relationships>');
         $cells = '';
         foreach (['ลำดับ','หมายเลข','ผู้ครอบครอง','ยี่ห้อ / รุ่น','Serial No','หน่วยงานที่ใช้','วันที่ขึ้นทะเบียน','หมายเหตุ','Type','หมายเหตุ'] as $i=>$label) {
             $cells .= '<c r="' . chr(65 + $i) . '4" t="inlineStr"><is><t>' . htmlspecialchars($label, ENT_XML1, 'UTF-8') . '</t></is></c>';
@@ -304,6 +307,7 @@ function asset_import_template(): never
         $sheet = '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="4" topLeftCell="A5" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="8" customWidth="1"/><col min="2" max="10" width="25" customWidth="1"/></cols><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>ใบทะเบียนคอมพิวเตอร์ และสารสนเทศ</t></is></c></row><row r="4">' . $cells . '</row></sheetData></worksheet>';
         $zip->addFromString('xl/worksheets/sheet1.xml', $sheet);
         $zip->addFromString('xl/worksheets/sheet2.xml', $sheet);
+        $zip->addFromString('xl/worksheets/sheet3.xml', $sheet);
         $zip->close();
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         header('Content-Disposition: attachment; filename="FM-IT-001-template.xlsx"');

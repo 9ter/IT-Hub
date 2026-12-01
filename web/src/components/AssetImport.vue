@@ -29,9 +29,9 @@ const showUnchanged = ref(false)
 const visibleRows = computed(() => preview.value?.rows.filter((row) => showUnchanged.value || row.action !== 'unchanged') ?? [])
 const actionLabels = { created: 'เพิ่มใหม่', updated: 'แก้ไข', unchanged: 'ตรงเดิม' }
 const fieldLabels: Record<string, string> = {
-  asset_code: 'รหัส', category_id: 'หมวด', company: 'บริษัท', brand_model: 'ยี่ห้อ / รุ่น', serial_no: 'Serial', hostname: 'ชื่อเครื่อง',
+  asset_code: 'รหัส', category_id: 'หมวด', company: 'บริษัท', brand_model: 'ยี่ห้อ / รุ่น', serial_no: 'Serial', hostname: 'ชื่อเครื่อง', asset_type: 'Type', remark: 'หมายเหตุ',
   holder_name: 'ผู้ครอบครอง', holder_nickname: 'ชื่อเล่น', department: 'หน่วยงาน', location: 'สถานที่', status: 'สถานะ',
-  registered_at: 'วันที่ขึ้นทะเบียน', warranty_until: 'วันหมดประกัน', specs: 'สเปก', notes: 'หมายเหตุ',
+  registered_at: 'วันที่ขึ้นทะเบียน', warranty_until: 'วันหมดประกัน', specs: 'สเปก', notes: 'บันทึกภายใน IT',
 }
 
 function displayValue(field: string, value: string | number | null) {
@@ -85,7 +85,7 @@ function printRenamed() {
 <template>
   <Modal title="Import ทะเบียนอุปกรณ์" wide @close="close">
     <div class="space-y-4">
-      <p class="text-sm text-slate-600 dark:text-slate-300">นำเข้าไฟล์ Excel รูปแบบ FM-IT-001 จาก Sheet ATS / INNO ระบบจะแสดงรายการให้ตรวจสอบก่อนบันทึก</p>
+      <p class="text-sm text-slate-600 dark:text-slate-300">นำเข้าไฟล์ Excel รูปแบบ FM-IT-001 จาก Sheet ATS / INNO / HYDRO ระบบจะแสดงรายการให้ตรวจสอบก่อนบันทึก</p>
       <div class="rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-900/60">
         <a :href="`${apiBase}/admin/assets/import/template`" class="font-medium text-brand-700 underline dark:text-brand-300">ดาวน์โหลดแบบฟอร์มเปล่า .xlsx</a>
         <p class="mt-2">กรอกตั้งแต่แถว 5: ลำดับ, หมายเลข, ผู้ครอบครอง, ยี่ห้อ/รุ่น, Serial No, หน่วยงาน, วันที่ขึ้นทะเบียน, ชื่อเล่น, Type และหมายเหตุ</p>

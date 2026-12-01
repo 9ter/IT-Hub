@@ -5,6 +5,7 @@ import { api } from '@/api'
 import Icon from '@/components/Icon.vue'
 import itHubLogo from '@/assets/ithub-logo.png'
 import NotificationBell from '@/components/NotificationBell.vue'
+import MaintenanceDuePopup from '@/components/MaintenanceDuePopup.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import { refreshPending, startPendingPoll, stopPendingPoll } from '@/notifications'
 import { auth } from '@/store'
@@ -21,6 +22,7 @@ const nav = [
   { to: '/admin/inspections', label: 'ตรวจสอบโครงสร้างพื้นฐาน', icon: 'check' },
   { to: '/admin/borrows', label: 'บันทึกเบิก–ยืมอุปกรณ์', icon: 'list' },
   { to: '/admin/backups', label: 'รายงาน Backup Server', icon: 'server' },
+  { to: '/admin/maintenance-plan', label: 'แผนบำรุงรักษา / สำรองข้อมูล', icon: 'calendar' },
   { to: '/admin/employees', label: 'ข้อมูลพนักงาน', icon: 'users' },
   { to: '/admin/admins', label: 'ผู้ดูแลระบบ', icon: 'users' },
   { to: '/admin/nas', label: 'Map NAS', icon: 'server' },
@@ -97,8 +99,10 @@ async function logout() {
       </div>
     </aside>
 
-    <main class="mx-auto max-w-6xl p-4 sm:p-6 lg:p-8 print:p-0">
+    <!-- Wide tables (meta.wide) may use more of a large screen than the default max-w-6xl. -->
+    <main :class="['mx-auto p-4 sm:p-6 lg:p-8 print:p-0', route.meta.wide ? 'max-w-[1600px]' : 'max-w-6xl']">
       <RouterView />
     </main>
+    <MaintenanceDuePopup />
   </div>
 </template>

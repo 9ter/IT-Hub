@@ -22,7 +22,7 @@ interface Document {
 const route = useRoute()
 const token = computed(() => route.hash.slice(1))
 const doc = ref<Document | null>(null)
-const isCompletion = computed(() => doc.value?.stage === 'completion')
+const isCompletion = computed(() => doc.value?.stage === 'completion' || doc.value?.stage === 'completion_md')
 const isPurchase = computed(()=>doc.value?.type==='purchase')
 const isPurchaseSigning=computed(()=>isPurchase.value&&doc.value?.stage.startsWith('purchase_'))
 // FM-IT-003: ผอ./ผจก. signs the repair result; it never blocks or changes the IT status.

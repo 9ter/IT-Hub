@@ -77,10 +77,11 @@ function approval_send(int $ticketId, bool $resend = false, ?int $employeeId = n
         $a = $s->fetch() ?: fail('คำขอนี้ไม่มีขั้นตอนอนุมัติ', 404);
         $purchaseExtra=$ticket['type']==='purchase'&&purchase_stage($stage);
         $repairSignoff=$stage==='completion'&&completion_optional($ticket);
+        $completionStage=completion_stage($stage);
         if ($a['status'] !== 'pending' || (in_array($ticket['status'], TICKET_CLOSED_STATUSES, true)&&!(($purchaseExtra||$repairSignoff)&&$ticket['status']==='done'))) fail('คำขอนี้ไม่อยู่ระหว่างรออนุมัติ', 409);
         if($purchaseExtra)purchase_approval_check($a,$ticket);
-        if ($stage === 'completion' && (!completion_matches($a,$ticket) || (!$repairSignoff && (approval_for_ticket($ticketId)['status'] ?? '') !== 'approved'))) {
-            fail('ผลการดำเนินการเปลี่ยนแล้ว กรุณาส่งขอลายเซ็น ผอ./ผจก. ใหม่',409);
+        if ($completionStage && (!completion_matches($a,$ticket) || (!$repairSignoff && (approval_for_ticket($ticketId)['status'] ?? '') !== 'approved'))) {
+            fail('ผลการดำเนินการเปลี่ยนแล้ว กรุณาส่งขอลายเซ็น '.completion_stage_label($stage).' ใหม่',409);
         }
         if ($resend && $a['expires_at'] && strtotime($a['expires_at']) - 7*86400 > time()-60) fail('กรุณารอ 1 นาทีก่อนส่งอีกครั้ง', 429);
         if ($employeeId !== null) {
@@ -110,12 +111,12 @@ function approval_send(int $ticketId, bool $resend = false, ?int $employeeId = n
         try {
             $mail = approval_mailer();
             $mail->addAddress($a['approver_email'], $a['approver_name']);
-            $label = $purchaseExtra?purchase_stage_label($stage):($stage === 'completion' ? 'ผอ./ผจก. ฝ่ายสนับสนุนและติดตั้ง' : ticket_approval_role($ticket['type']));
-            $mail->Subject = '[IT Hub] ' . ($repairSignoff ? 'ขอลงนามรับรองผลงานซ่อม ' : ($stage === 'completion' ? 'ขอลงนามรับรองผลก่อนปิดงาน ' : 'ขอลงนามอนุมัติ ')) . $ticket['ticket_no'];
+            $label = $purchaseExtra?purchase_stage_label($stage):($completionStage ? completion_stage_label($stage) : ticket_approval_role($ticket['type']));
+            $mail->Subject = '[IT Hub] ' . ($repairSignoff ? 'ขอลงนามรับรองผลงานซ่อม ' : ($completionStage ? 'ขอลงนามรับรองผลก่อนปิดงาน ' : 'ขอลงนามอนุมัติ ')) . $ticket['ticket_no'];
             $form = $ticket['type']==='purchase'?'FM-IT-007 Rev.03':($ticket['type']==='repair'?'FM-IT-003 Rev.03':'FM-IT-010 Rev.02');
             $summary = ticket_approval_summary($ticket);
             $work = $repairSignoff ? "\n\nรายละเอียดการแก้ปัญหาที่ขอรับรอง:\n{$a['resolution_snapshot']}\n\nการลงนามแยกจากสถานะงาน IT และลงนามได้หลังปิดงาน"
-                : ($stage === 'completion' ? "\n\nผลการดำเนินการที่ขอรับรองก่อนปิดงาน:\n{$a['resolution_snapshot']}" : '');
+                : ($completionStage ? "\n\nผลการดำเนินการที่ขอรับรองก่อนปิดงาน:\n{$a['resolution_snapshot']}" : '');
             if($purchaseExtra){
                 $snapshot=json_decode($a['resolution_snapshot'],true);$lines=[];
                 foreach(['vendor'=>'บริษัท / ร้าน','vendor_phone'=>'โทรศัพท์ผู้ขาย','quotation'=>'ใบเสนอราคาเลขที่','quotation_date'=>'วันที่ใบเสนอราคา','amount'=>'รวมเป็นเงิน (บาท)','vat'=>'VAT'] as $key=>$caption){$v=$snapshot['procurement'][$key]??null;if($v!==null)$lines[]=$caption.': '.($key==='vat'?($v==='included'?'รวม VAT':'ไม่รวม VAT'):$v);}
@@ -130,7 +131,7 @@ function approval_send(int $ticketId, bool $resend = false, ?int $employeeId = n
         }
         $pdo->prepare('UPDATE ticket_approvals SET token_hash=?,expires_at=DATE_ADD(NOW(),INTERVAL 7 DAY),mail_status=?,mail_attempts=mail_attempts+1,mail_error=?,mail_sent_at=? WHERE id=?')
             ->execute([hash('sha256', $token),$status,$error,$status === 'sent' ? now() : null,$a['id']]);
-        $pdo->prepare('INSERT INTO ticket_logs (ticket_id,note,is_public) VALUES (?,?,0)')->execute([$ticketId,$status === 'sent' ? ($stage === 'completion' ? 'ส่งอีเมลขอลงนาม ผอ./ผจก. รับรองผลก่อนปิดงานแล้ว' : 'ส่งอีเมลขอลงนามผู้อนุมัติแล้ว') : $error]);
+        $pdo->prepare('INSERT INTO ticket_logs (ticket_id,note,is_public) VALUES (?,?,0)')->execute([$ticketId,$status === 'sent' ? ($completionStage ? 'ส่งอีเมลขอลงนาม '.completion_stage_label($stage).' รับรองผลก่อนปิดงานแล้ว' : 'ส่งอีเมลขอลงนามผู้อนุมัติแล้ว') : $error]);
         $pdo->commit();
         return ['mail_status' => $status];
     } catch (Throwable $e) {
@@ -153,8 +154,8 @@ function approval_by_token(string $token): array
     $repairSignoff=$a['stage']==='completion'&&completion_optional($a);
     if (in_array($a['ticket_status'], TICKET_CLOSED_STATUSES, true)&&!(($purchaseExtra||$repairSignoff)&&$a['ticket_status']==='done')) fail('คำขอนี้ปิดหรือยกเลิกแล้ว', 409);
     if($purchaseExtra)purchase_approval_check($a,$a);
-    if ($a['stage'] === 'completion') {
-        $latest = approval_for_ticket((int)$a['ticket_id'],'completion');
+    if (completion_stage($a['stage'])) {
+        $latest = approval_for_ticket((int)$a['ticket_id'],$a['stage']);
         if (!$latest || (int)$latest['id'] !== (int)$a['id'] || !completion_matches($a,$a)
             || (!$repairSignoff && (approval_for_ticket((int)$a['ticket_id'])['status'] ?? '') !== 'approved')) {
             fail('คำขอรับรองผลนี้ถูกแทนที่หรือผลการดำเนินการเปลี่ยนแล้ว กรุณาให้ IT ส่งลิงก์ใหม่',409);
@@ -178,6 +179,7 @@ function approval_view(array $body, ?PDO $signatureSource = null): array
         $view['purchase_fields']=$snapshot['procurement'];
         $view['resolution_snapshot']=$snapshot['resolution'];
     }
+    if($a['stage']==='completion_md')$view['approval_role']=completion_stage_label('completion_md');
     return [...$view,'saved_signature_data'=>$signature,'saved_signature_hash'=>$signature !== null ? hash('sha256',$signature) : null];
 }
 
@@ -215,8 +217,8 @@ function approval_decide(array $body, ?PDO $signatureSource = null): array
             ->execute([$a['ticket_id'],$rejectTicket ? $a['ticket_status'] : null,$rejectTicket ? 'rejected' : null,
                 $purchaseExtra ? purchase_stage_label($a['stage']).($decision==='approved'?' ลงนามเอกสารจัดซื้อแล้ว':' ไม่รับรองเอกสารจัดซื้อ (สถานะงานไม่เปลี่ยน)') : ($a['stage'] === 'completion' && completion_optional($a)
                     ? ($decision === 'approved' ? 'ผอ./ผจก. ลงนามรับรองผลงานซ่อมแล้ว' : 'ผอ./ผจก. ไม่รับรองผลงานซ่อม (สถานะงานไม่เปลี่ยน)')
-                    : ($a['stage'] === 'completion'
-                    ? ($decision === 'approved' ? 'ผอ./ผจก. ลงนามรับรองผลการดำเนินการแล้ว พร้อมให้ IT ปิดงาน' : 'ผอ./ผจก. ไม่รับรองผลการดำเนินการ กรุณาให้ IT ตรวจสอบและขอลายเซ็นใหม่')
+                    : (completion_stage($a['stage'])
+                    ? completion_stage_label($a['stage']).($decision === 'approved' ? ' ลงนามรับรองผลการดำเนินการแล้ว' : ' ไม่รับรองผลการดำเนินการ กรุณาให้ IT ตรวจสอบและขอลายเซ็นใหม่')
                     : ticket_approval_role($a['type']).($decision === 'approved' ? 'ลงนามอนุมัติแล้ว' : 'ลงนามไม่อนุมัติ')))]);
         if ($useSaved) {
             $pdo->prepare('INSERT INTO ticket_logs (ticket_id,note,is_public) VALUES (?,?,0)')

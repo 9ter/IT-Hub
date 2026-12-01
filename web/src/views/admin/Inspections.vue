@@ -12,6 +12,7 @@ import Icon from '@/components/Icon.vue'
 import Modal from '@/components/Modal.vue'
 import InspectionPrint from '@/components/InspectionPrint.vue'
 import InspectionImport from '@/components/InspectionImport.vue'
+import { ASSET_COMPANIES } from '@/companies'
 
 const route = useRoute(), router = useRouter()
 const data = ref<InspectionYear | null>(null)
@@ -357,7 +358,7 @@ const statusLabel: Record<string, string> = { repair: 'ส่งซ่อม', s
           <span class="mt-1 block text-xs text-slate-500 dark:text-slate-400">คัดลอกเฉพาะรายการ ไม่คัดลอกผลตรวจ{{ otherYears.length ? '' : ' (ยังไม่มีปีอื่น)' }}</span></span></label>
       <label class="flex items-start gap-2"><input v-model="bulk.source" type="radio" value="assets" class="mt-1" />
         <span>ดึงอุปกรณ์จากทะเบียน (ใช้งาน / สำรอง / ส่งซ่อม ไม่รวมเลิกใช้)
-          <select v-model="bulk.company" class="input mt-1 w-40" :disabled="bulk.source !== 'assets'"><option value="">ทุกบริษัท</option><option value="ATS">ATS</option><option value="INNO">INNO</option></select></span></label>
+          <select v-model="bulk.company" class="input mt-1 w-40" :disabled="bulk.source !== 'assets'"><option value="">ทุกบริษัท</option><option v-for="c in ASSET_COMPANIES" :key="c" :value="c">{{ c }}</option></select></span></label>
       <p class="text-xs text-slate-500 dark:text-slate-400">หมายเลขเครื่องที่มีอยู่แล้วในปีนี้จะถูกข้าม</p>
       <p v-if="bulkError" role="alert" class="rounded-xl bg-red-50 dark:bg-red-900/40 p-3 text-sm text-red-700 dark:text-red-300">{{ bulkError }}</p>
       <div class="flex justify-end gap-2 pt-2">

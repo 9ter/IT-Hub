@@ -72,6 +72,8 @@ try {
     check($read[0]['registered_at'] === '2025-01-11' && $read[1]['registered_at'] === '2025-07-18', 'Both workbook date representations');
     fixture_workbook($path, [5=>$data], ['name'=>'FM-IT-001 (INNO)']);
     check(asset_import_read($path)[0]['company'] === 'INNO', 'INNO identity from sheet name');
+    fixture_workbook($path, [5=>$data], ['name'=>'FM-IT-001 (HYDRO)']);
+    check(asset_import_read($path)[0]['company'] === 'HYDRO', 'HYDRO identity from sheet name');
     fixture_workbook($path, [5=>$data], ['no_properties'=>true]);
     check(asset_import_read($path)[0]['registered_at'] === '2025-01-11', 'Workbook with no workbookPr uses the normal date system without warnings');
     foreach ([['bad_header'=>true], ['formula'=>true], ['macro'=>true], ['target'=>'../../etc/passwd'], ['doctype'=>'<!DOCTYPE worksheet [<!ENTITY a SYSTEM "file:///etc/passwd">]>'], ['oversize'=>true]] as $options) {
@@ -128,11 +130,30 @@ check($bb['holder_name']==='Fixture Holder' && $bb['registered_at']==='2025-01-1
 check(str_contains($aa['notes'],'Existing note') && str_contains($aa['notes'],'รหัสก่อนปรับทะเบียน'), 'Retains notes and records code change');
 $new=$pdo->query("SELECT * FROM assets WHERE asset_code='NEW'")->fetch();
 check($new['company']==='INNO' && $new['category_id']===3 && $new['hostname']==='TESTHOST', 'Maps company/type/hostname');
+check($new['asset_type']==='AIO/TESTHOST' && $new['remark']==='New note' && $new['notes']===null, 'Type and หมายเหตุ columns go to asset_type/remark, not notes');
+check($aa['asset_type']==='Notebook' && $aa['remark']===null, 'Type is stored as written in the register');
 check($pdo->query("SELECT * FROM assets WHERE asset_code='OUTSIDE'")->fetch()===$outsideAfter, 'Leaves outside inventory unchanged');
 check($pdo->query('SELECT * FROM tickets')->fetchAll()===$ticketsBefore && $pdo->query('SELECT * FROM maintenance_records')->fetchAll()===$maintenanceBefore, 'Preserves ticket/maintenance records and references');
 $again=asset_import_run($rows);
 check($again['summary']['unchanged']===4 && $again['summary']['created']===0 && $again['summary']['updated']===0, 'Repeated import is idempotent');
 check($pdo->query("SELECT COUNT(*) FROM assets WHERE asset_code LIKE 'TMP-%'")->fetchColumn()===0, 'No staging codes remain');
+
+// Legacy imports copied I/J into notes; re-import moves them out and blank J clears remark.
+$pdo->exec("UPDATE assets SET notes='Existing note\nหมายเหตุจากทะเบียน: Old note\nType ตามต้นฉบับ: notebook 2025', remark='Stale' WHERE asset_code='B'");
+$legacy = $rows; $legacy[0]['type'] = 'notebook 2025';
+$p = asset_import_run($legacy); asset_import_run($legacy, $p['preview_hash']);
+$aa = asset_detail(1);
+check(!str_contains($aa['notes'],'หมายเหตุจากทะเบียน') && !str_contains($aa['notes'],'Type ตามต้นฉบับ') && str_contains($aa['notes'],'Existing note'), 'Legacy Type/หมายเหตุ lines removed from notes, other notes kept');
+check($aa['asset_type']==='notebook 2025' && $aa['remark']===null, 'Blank หมายเหตุ cell clears remark (mirrors file)');
+$again = asset_import_run($legacy);
+check($again['summary']['unchanged']===4, 'Re-import after legacy cleanup is idempotent');
+// Edit forms that predate the new fields must not wipe them.
+$saved = asset_save(1, array_diff_key($aa, array_flip(['asset_type','remark'])));
+check($saved['asset_type']==='notebook 2025', 'Save without asset_type/remark keeps stored values');
+$saved = asset_save(1, ['asset_type'=>'', 'remark'=>'Manual remark'] + $aa);
+check($saved['asset_type']===null && $saved['remark']==='Manual remark', 'Save with the fields updates them');
+rejects(fn()=>asset_save(1, ['remark'=>str_repeat('x',1001)] + $aa), 422, 'remark length limited to 1000');
+$rows = $legacy; asset_save(1, ['asset_type'=>'notebook 2025','remark'=>null] + $aa);
 
 $duplicate = [$rows[0],$rows[0]];
 check(!asset_import_run($duplicate)['can_apply'], 'Duplicate workbook code blocks entire import');

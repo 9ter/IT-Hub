@@ -92,13 +92,15 @@ const statusTone: Record<string, string> = {
           <div><dt class="text-slate-500 dark:text-slate-400">ประเภท</dt><dd class="font-medium">{{ asset.category_name ?? '-' }} · {{ asset.company }}</dd></div>
           <div><dt class="text-slate-500 dark:text-slate-400">Serial No.</dt><dd class="font-mono font-medium">{{ asset.serial_no ?? '-' }}</dd></div>
           <div><dt class="text-slate-500 dark:text-slate-400">ชื่อเครื่อง</dt><dd class="font-mono font-medium">{{ asset.hostname ?? '-' }}</dd></div>
+          <div><dt class="text-slate-500 dark:text-slate-400">Type</dt><dd class="font-medium">{{ asset.asset_type ?? '-' }}</dd></div>
+          <div><dt class="text-slate-500 dark:text-slate-400">หมายเหตุ</dt><dd class="font-medium whitespace-pre-line">{{ asset.remark ?? '-' }}</dd></div>
           <div><dt class="text-slate-500 dark:text-slate-400">ผู้ครอบครอง</dt><dd class="font-medium">{{ asset.holder_name ?? '-' }} <span v-if="asset.holder_nickname" class="text-slate-500 dark:text-slate-400">({{ asset.holder_nickname }})</span></dd></div>
           <div><dt class="text-slate-500 dark:text-slate-400">หน่วยงาน</dt><dd class="font-medium">{{ asset.department ?? '-' }}</dd></div>
           <div><dt class="text-slate-500 dark:text-slate-400">สถานที่</dt><dd class="font-medium">{{ asset.location ?? '-' }}</dd></div>
           <div><dt class="text-slate-500 dark:text-slate-400">วันที่ขึ้นทะเบียน</dt><dd class="font-medium">{{ fmtDate(asset.registered_at) }}</dd></div>
           <div><dt class="text-slate-500 dark:text-slate-400">หมดประกัน</dt><dd class="font-medium">{{ fmtDate(asset.warranty_until) }}</dd></div>
           <div v-if="asset.specs" class="sm:col-span-2"><dt class="text-slate-500 dark:text-slate-400">สเปก</dt><dd class="font-medium whitespace-pre-line">{{ asset.specs }}</dd></div>
-          <div v-if="asset.notes" class="sm:col-span-2"><dt class="text-slate-500 dark:text-slate-400">หมายเหตุ</dt><dd class="font-medium whitespace-pre-line">{{ asset.notes }}</dd></div>
+          <div v-if="asset.notes" class="sm:col-span-2"><dt class="text-slate-500 dark:text-slate-400">บันทึกภายใน IT</dt><dd class="font-medium whitespace-pre-line">{{ asset.notes }}</dd></div>
         </dl>
       </section>
 

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const ASSET_FIELDS = ['asset_code', 'category_id', 'company', 'brand_model', 'serial_no', 'hostname', 'holder_name', 'holder_nickname',
+const ASSET_FIELDS = ['asset_code', 'category_id', 'company', 'brand_model', 'serial_no', 'hostname', 'asset_type', 'remark', 'holder_name', 'holder_nickname',
     'department', 'location', 'status', 'registered_at', 'warranty_until', 'specs', 'notes'];
 
 function asset_list(array $q): array
@@ -10,8 +10,8 @@ function asset_list(array $q): array
     $params = [];
     if (($search = trim((string)($q['q'] ?? ''))) !== '') {
         $where[] = '(a.asset_code LIKE ? OR a.brand_model LIKE ? OR a.serial_no LIKE ? OR a.hostname LIKE ?
-            OR a.holder_name LIKE ? OR a.holder_nickname LIKE ? OR a.department LIKE ?)';
-        array_push($params, ...array_fill(0, 7, '%' . $search . '%'));
+            OR a.holder_name LIKE ? OR a.holder_nickname LIKE ? OR a.department LIKE ? OR a.asset_type LIKE ? OR a.remark LIKE ?)';
+        array_push($params, ...array_fill(0, 9, '%' . $search . '%'));
     }
     if (!empty($q['category_id'])) {
         $where[] = 'a.category_id = ?';
@@ -30,7 +30,7 @@ function asset_list(array $q): array
     if ($group === 'inv') $where[] = "a.asset_code LIKE 'INV-%'";
     elseif ($group === 'main') $where[] = "a.asset_code NOT LIKE 'INV-%'";
 
-    $sql = "SELECT a.id, a.asset_code, a.company, a.brand_model, a.serial_no, a.hostname, a.holder_name, a.holder_nickname,
+    $sql = "SELECT a.id, a.asset_code, a.company, a.brand_model, a.serial_no, a.hostname, a.asset_type, a.remark, a.holder_name, a.holder_nickname,
             a.department, a.location, a.status, a.registered_at, c.name AS category_name,
             (SELECT COUNT(*) FROM tickets t WHERE t.asset_id = a.id AND t.type = 'repair' AND t.deleted_at IS NULL AND t.status IN ('" . implode("','", TICKET_OPEN_STATUSES) . "')) AS open_tickets
         FROM assets a LEFT JOIN asset_categories c ON c.id = a.category_id"
@@ -88,16 +88,28 @@ function asset_check_code(array $query): array
     return ['available' => asset_code_available($code, $excludeId), 'asset_code' => $code];
 }
 
+/** Companies an asset can belong to (codes stored in assets.company). */
+const ASSET_COMPANIES = ['ATS', 'INNO', 'HYDRO'];
+
+function asset_company_input(Input $in): string
+{
+    $company = strtoupper($in->str('company', 20) ?? 'ATS');
+    if (!in_array($company, ASSET_COMPANIES, true)) $in->error('company', 'บริษัทไม่ถูกต้อง');
+    return $company;
+}
+
 function asset_data(array $body): array
 {
     $in = new Input($body);
     $row = [
         'asset_code' => asset_code_input($in),
         'category_id' => $in->int('category_id', 1, PHP_INT_MAX, false, 'หมวด'),
-        'company' => $in->str('company', 20) ?? 'ATS',
+        'company' => asset_company_input($in),
         'brand_model' => $in->str('brand_model', 150, true, 'ยี่ห้อ/รุ่น'),
         'serial_no' => $in->str('serial_no', 100),
         'hostname' => $in->str('hostname', 50),
+        'asset_type' => $in->str('asset_type', 100, false, 'Type'),
+        'remark' => $in->str('remark', 1000, false, 'หมายเหตุ'),
         'holder_name' => $in->str('holder_name', 150),
         'holder_nickname' => $in->str('holder_nickname', 50),
         'department' => $in->str('department', 150),
@@ -114,6 +126,12 @@ function asset_data(array $body): array
 
 function asset_save(?int $id, array $body): array
 {
+    // Forms loaded before Type/หมายเหตุ existed don't send them; keep the stored values instead of clearing.
+    if ($id !== null && (!array_key_exists('asset_type', $body) || !array_key_exists('remark', $body))) {
+        $stmt = db()->prepare('SELECT asset_type, remark FROM assets WHERE id = ?');
+        $stmt->execute([$id]);
+        $body += $stmt->fetch() ?: [];
+    }
     $row = asset_data($body);
     if (!asset_code_available($row['asset_code'], $id)) {
         fail('ข้อมูลไม่ครบหรือไม่ถูกต้อง', 422, ['asset_code' => 'หมายเลขทะเบียนนี้มีอยู่แล้ว']);

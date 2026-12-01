@@ -193,6 +193,10 @@ export interface Ticket extends TicketRow {
   completion_approval: Approval | null
   completion_approval_current: boolean
   default_completion_approver_id: number | null
+  /** FM-IT-010 only: ผู้ช่วยกรรมการผู้จัดการ signs the result together with ผอ./ผจก. before closing */
+  completion_md_approval?: Approval | null
+  completion_md_approval_current?: boolean
+  default_completion_md_approver_id?: number | null
   requester_signature: RequesterSignature | null
   approval: Approval | null
   description: string | null
@@ -247,7 +251,7 @@ export interface Employee extends Approver {
 }
 
 export interface Approval {
-  stage: 'request' | 'completion' | 'purchase_director' | 'purchase_purchasing' | 'purchase_md'
+  stage: 'request' | 'completion' | 'purchase_director' | 'purchase_purchasing' | 'purchase_md' | 'completion_md'
   attempt: number
   work_revision: number | null
   resolution_snapshot: string | null
@@ -288,6 +292,10 @@ export interface AssetRow {
   brand_model: string | null
   serial_no: string | null
   hostname: string | null
+  /** Type column of the FM-IT-001 register, as written (e.g. "AIO/ATSACC03") */
+  asset_type: string | null
+  /** หมายเหตุ column of the FM-IT-001 register (separate from internal notes) */
+  remark: string | null
   holder_name: string | null
   holder_nickname: string | null
   department: string | null

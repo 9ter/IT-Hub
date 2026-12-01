@@ -10,7 +10,7 @@ function archive_status(int $id): ?array
 function archive_snapshot(int $id): array
 {
     $t=ticket_admin($id);
-    unset($t['nas_archive'],$t['client_ip'],$t['updated_at'],$t['purchase_default_approver_ids']);$t['logs']=[];
+    unset($t['nas_archive'],$t['client_ip'],$t['updated_at'],$t['purchase_default_approver_ids'],$t['default_completion_md_approver_id']);$t['logs']=[];
     $types=[];foreach(ticket_types() as $key=>$type)$types[$key]=['label'=>$type['label'],'form'=>$type['form']];
     $payload=['ticket'=>$t,'meta'=>['app_url'=>'','ticket_types'=>$types,'ticket_statuses'=>TICKET_STATUSES,'ticket_priorities'=>TICKET_PRIORITIES,
         'asset_statuses'=>ASSET_STATUSES,'service_actions'=>SERVICE_ACTIONS,'device_kinds'=>DEVICE_KINDS,'email_companies'=>EMAIL_COMPANIES,'purchase_items'=>PURCHASE_ITEMS,'categories'=>[]]];

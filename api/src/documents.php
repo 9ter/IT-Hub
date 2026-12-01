@@ -386,7 +386,7 @@ function document_prefill(array $q): array
         // Same filters as the register page, so each table there can print its own FM-IT-001.
         $filters=array_intersect_key($q,array_flip(['q','category_id','status','company','code_group']));
         $assets=asset_list(['all'=>1]+$filters)['data'];
-        foreach($assets as $a) $rows[]=['asset_code'=>$a['asset_code'],'holder'=>$a['holder_name'],'model'=>$a['brand_model'],'serial'=>$a['serial_no'],'department'=>$a['department'],'registered'=>$a['registered_at'],'notes'=>$a['holder_nickname'],'type'=>$a['category_name']];
+        foreach($assets as $a) $rows[]=['asset_code'=>$a['asset_code'],'holder'=>$a['holder_name'],'model'=>$a['brand_model'],'serial'=>$a['serial_no'],'department'=>$a['department'],'registered'=>$a['registered_at'],'notes'=>$a['holder_nickname'],'type'=>$a['asset_type']??$a['category_name']];
         $note='สำเนาทะเบียนอุปกรณ์จาก IT Hub ณ '.now().' ไม่เปลี่ยนข้อมูลทะเบียนต้นทาง';
     }
     if ($code==='FM-IT-004' && !empty($q['asset_id'])) {

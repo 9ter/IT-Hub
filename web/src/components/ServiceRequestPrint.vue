@@ -65,12 +65,20 @@ const annexes = computed(() => {
   if (resultLines.value.length > 4) add('ผลการดำเนินการ (ต่อ)', resultLines.value.slice(3))
   if (props.ticket.approval?.decision_note) add('หมายเหตุหัวหน้าฝ่าย / ผู้อนุมัติ', wrapText(props.ticket.approval.decision_note))
   if (props.ticket.completion_approval_current && props.ticket.completion_approval?.decision_note) add('หมายเหตุ ผอ./ผจก. ผู้รับรองผล', wrapText(props.ticket.completion_approval.decision_note))
-  if (props.assistantSignature?.note) add('หมายเหตุผู้ช่วยกรรมการผู้จัดการ', wrapText(props.assistantSignature.note))
+  if (assistant.value?.note) add('หมายเหตุผู้ช่วยกรรมการผู้จัดการ', wrapText(assistant.value.note))
   const pages: AnnexRow[][] = []
   for (let i = 0; i < rows.length; i += 34) pages.push(rows.slice(i, i + 34))
   return pages
 })
 const director = computed(() => props.ticket.completion_approval_current ? props.ticket.completion_approval : null)
+// Documents module passes its own signer; ticket prints use the current FM-IT-010 ผู้ช่วยกรรมการผู้จัดการ sign-off (never a stale version's image).
+const assistant = computed(() => {
+  if (props.assistantSignature) return props.assistantSignature
+  const a = props.ticket.completion_md_approval
+  if (!a) return null
+  const current = !!props.ticket.completion_md_approval_current
+  return { name: a.approver_name, signature: current ? a.signature_data : null, signedAt: current ? a.signed_at : null, rejected: current && a.status === 'rejected', note: current ? a.decision_note : null }
+})
 
 // โลโก้ตามบริษัทที่ผู้ร้องขอเลือก (ใบเก่าที่ไม่มีข้อมูลบริษัท = ATS ตามเดิม)
 const logo = computed(() => companyLogo(ticketCompany(props.ticket.details)?.name))
@@ -138,7 +146,7 @@ defineExpose({ prepare })
           <PrintSignatory label="เจ้าหน้าที่เทคโนโลยีสารสนเทศ" :name="ticket.it_signature?.signer_name || ticket.assigned_name" :signature="ticket.it_signature?.signature_data" :signed-at="ticket.it_signature?.signed_at" />
           <PrintSignatory label="ผอ./ผจก. ฝ่ายสนับสนุนและติดตั้ง" :name="director?.approver_name || ticket.completion_approval?.approver_name" :signature="director?.signature_data" :signed-at="director?.signed_at" :rejected="director?.status === 'rejected'" />
         </div>
-        <div class="managing-director"><PrintSignatory label="ผู้ช่วยกรรมการผู้จัดการ" :name="assistantSignature?.name" :signature="assistantSignature?.signature" :signed-at="assistantSignature?.signedAt" :rejected="assistantSignature?.rejected" /></div>
+        <div class="managing-director"><PrintSignatory label="ผู้ช่วยกรรมการผู้จัดการ" :name="assistant?.name" :signature="assistant?.signature" :signed-at="assistant?.signedAt" :rejected="assistant?.rejected" /></div>
       </template>
 
       <section v-else class="annex-section">

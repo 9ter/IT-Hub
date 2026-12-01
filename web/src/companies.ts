@@ -103,3 +103,13 @@ export function ticketCompany(details: Record<string, unknown> | null | undefine
 
 /** ใช้ใน prepare() ของฉบับพิมพ์: รอรายการบริษัทก่อนรอรูป (ล้มเหลวก็พิมพ์ต่อด้วยโลโก้สำรอง) */
 export const ensureCompanies = () => loadCompanies().catch(() => [])
+
+/** Company codes stored in assets.company (ทะเบียนอุปกรณ์) and the full name printed on FM-IT-001. */
+export const ASSET_COMPANIES = ['ATS', 'INNO', 'HYDRO'] as const
+export type AssetCompany = (typeof ASSET_COMPANIES)[number]
+export const ASSET_COMPANY_NAMES: Record<AssetCompany, string> = {
+  ATS: 'บริษัท อัตถสาร จำกัด',
+  INNO: 'บริษัท อัตถสาร อินโนเวชั่น จำกัด',
+  HYDRO: 'บริษัท เอทีเอส ไฮโดรเวีย จำกัด',
+}
+export const isAssetCompany = (v: unknown): v is AssetCompany => typeof v === 'string' && (ASSET_COMPANIES as readonly string[]).includes(v)

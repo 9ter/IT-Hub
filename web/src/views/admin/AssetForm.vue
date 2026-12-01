@@ -5,6 +5,7 @@ import { api, ApiError, type Asset } from '@/api'
 import Icon from '@/components/Icon.vue'
 import { todayInput } from '@/format'
 import { meta, toast } from '@/store'
+import { ASSET_COMPANIES } from '@/companies'
 
 const props = defineProps<{ id?: number }>()
 const router = useRouter()
@@ -16,6 +17,8 @@ const f = reactive({
   brand_model: '',
   serial_no: '',
   hostname: '',
+  asset_type: '',
+  remark: '',
   holder_name: '',
   holder_nickname: '',
   department: '',
@@ -123,8 +126,7 @@ const cls = (k: string) => ['input', (k === 'asset_code' ? codeError.value : err
       <div>
         <label class="label" for="company">บริษัท</label>
         <select id="company" v-model="f.company" class="input">
-          <option>ATS</option>
-          <option>INNO</option>
+          <option v-for="c in ASSET_COMPANIES" :key="c" :value="c">{{ c }}</option>
         </select>
       </div>
     </div>
@@ -148,6 +150,16 @@ const cls = (k: string) => ['input', (k === 'asset_code' ? codeError.value : err
       <div>
         <label class="label" for="hostname">ชื่อเครื่อง (Hostname)</label>
         <input id="hostname" v-model="f.hostname" class="input font-mono" placeholder="ATSACC01" />
+      </div>
+      <div>
+        <label class="label" for="asset_type">Type (ตามทะเบียน FM-IT-001)</label>
+        <input id="asset_type" v-model="f.asset_type" maxlength="100" :class="cls('asset_type')" placeholder="เช่น Notebook/ATSACC01" />
+        <p v-if="errors.asset_type" class="mt-1 text-xs text-red-600 dark:text-red-400">{{ errors.asset_type }}</p>
+      </div>
+      <div class="sm:col-span-2">
+        <label class="label" for="remark">หมายเหตุ (ตามทะเบียน FM-IT-001)</label>
+        <input id="remark" v-model="f.remark" maxlength="1000" :class="cls('remark')" placeholder="เช่น เครื่องเก่าพี่ต้อ" />
+        <p v-if="errors.remark" class="mt-1 text-xs text-red-600 dark:text-red-400">{{ errors.remark }}</p>
       </div>
     </div>
 
@@ -185,7 +197,7 @@ const cls = (k: string) => ['input', (k === 'asset_code' ? codeError.value : err
         <textarea id="specs" v-model="f.specs" rows="3" class="input" placeholder="CPU / RAM / SSD / OS" />
       </div>
       <div class="sm:col-span-2">
-        <label class="label" for="notes">หมายเหตุ (เห็นเฉพาะ IT)</label>
+        <label class="label" for="notes">บันทึกภายใน IT</label>
         <textarea id="notes" v-model="f.notes" rows="2" class="input" />
       </div>
     </div>

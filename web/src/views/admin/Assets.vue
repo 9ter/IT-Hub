@@ -6,8 +6,9 @@ import Icon from '@/components/Icon.vue'
 import AssetImport from '@/components/AssetImport.vue'
 import DocumentPrint from '@/components/DocumentPrint.vue'
 import type { DocumentDefinition, ITDocument } from '@/documents'
-import { todayInput } from '@/format'
+import { fmtFormDate, todayInput } from '@/format'
 import { meta, toast } from '@/store'
+import { ASSET_COMPANIES, ASSET_COMPANY_NAMES, type AssetCompany } from '@/companies'
 
 const route = useRoute()
 const router = useRouter()
@@ -18,14 +19,14 @@ const selected = ref<Set<number>>(new Set())
 // /admin/assets?import=1 (from the FM-IT-001 card in เอกสารฝ่าย IT) opens Import Excel directly.
 const showImport = ref(route.query.import === '1')
 
-/** One table per company (ATS / INNO), each split again into legacy Inventory.xlsx codes (INV-xxx) and the rest. */
+/** One table per company (ATS / INNO / HYDRO); ATS and INNO are split again into legacy Inventory.xlsx codes (INV-xxx) and the rest. HYDRO has no INV codes. */
 type CodeGroup = 'main' | 'inv'
-type Company = 'ATS' | 'INNO'
+type Company = AssetCompany
 interface Group {
   key: string; company: Company; codeGroup: CodeGroup; title: string; note: string; pageKey: string
   page: number; result: Paged<AssetRow> | null; loading: boolean; seq: number
 }
-const COMPANY_NAMES: Record<Company, string> = { ATS: 'บริษัท อัตถสาร จำกัด', INNO: 'บริษัท อัตถสาร อินโนเวชั่น จำกัด' }
+const COMPANY_NAMES = ASSET_COMPANY_NAMES
 const group = (company: Company, codeGroup: CodeGroup, pageKey: string): Group => ({
   key: `${company.toLowerCase()}-${codeGroup}`, company, codeGroup, pageKey,
   title: codeGroup === 'inv' ? `อุปกรณ์รหัส INV — ${company}` : `ทะเบียนอุปกรณ์ — ${company}`,
@@ -35,6 +36,7 @@ const group = (company: Company, codeGroup: CodeGroup, pageKey: string): Group =
 const groups = reactive<Group[]>([
   group('ATS', 'main', 'page'),
   group('INNO', 'main', 'inno_page'),
+  group('HYDRO', 'main', 'hydro_page'),
   group('ATS', 'inv', 'inv_page'),
   group('INNO', 'inv', 'inno_inv_page'),
 ])
@@ -171,7 +173,7 @@ const grandTotal = computed(() => visibleGroups.value.every((g) => g.result) ? v
   <div class="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
     <div class="relative lg:col-span-2">
       <Icon name="search" :size="16" class="absolute top-1/2 left-3 -translate-y-1/2 text-slate-400" />
-      <input :value="filters.q" class="input pl-9" placeholder="รหัส / รุ่น / Serial / ชื่อเครื่อง / ผู้ใช้ / หน่วยงาน" @input="onSearch" />
+      <input :value="filters.q" class="input pl-9" placeholder="รหัส / รุ่น / Serial / ชื่อเครื่อง / ผู้ใช้ / หน่วยงาน / Type / หมายเหตุ" @input="onSearch" />
     </div>
     <select v-model="filters.category_id" class="input" @change="resetPages">
       <option value="">ทุกประเภท</option>
@@ -183,8 +185,7 @@ const grandTotal = computed(() => visibleGroups.value.every((g) => g.result) ? v
     </select>
     <select v-model="filters.company" class="input" @change="resetPages">
       <option value="">ทุกบริษัท</option>
-      <option value="ATS">ATS</option>
-      <option value="INNO">INNO</option>
+      <option v-for="c in ASSET_COMPANIES" :key="c" :value="c">{{ c }}</option>
     </select>
   </div>
 
@@ -207,7 +208,7 @@ const grandTotal = computed(() => visibleGroups.value.every((g) => g.result) ? v
       </button>
     </div>
     <div class="table-wrap">
-      <table class="table">
+      <table class="table [&_td]:px-3 [&_th]:px-3">
         <thead>
           <tr>
             <th class="w-10"><input type="checkbox" class="size-4 accent-brand-700" :checked="allOnPage(g)" :aria-label="`เลือกทั้งหน้า ${g.title}`" @change="toggleAll(g)" /></th>
@@ -215,8 +216,10 @@ const grandTotal = computed(() => visibleGroups.value.every((g) => g.result) ? v
             <th>ยี่ห้อ / รุ่น</th>
             <th>ผู้ใช้งาน</th>
             <th>หน่วยงาน</th>
+            <th>Type / หมายเหตุ</th>
+            <th>วันที่<br />ขึ้นทะเบียน</th>
             <th>สถานะ</th>
-            <th class="w-28 text-right">QR</th>
+            <th class="w-12 text-right">QR</th>
           </tr>
         </thead>
         <tbody :class="g.loading && 'opacity-50'">
@@ -226,27 +229,32 @@ const grandTotal = computed(() => visibleGroups.value.every((g) => g.result) ? v
               <RouterLink :to="{ name: 'asset-detail', params: { id: a.id } }" class="font-mono font-semibold text-brand-700 dark:text-brand-300" @click.stop>{{ a.asset_code }}</RouterLink>
               <p class="text-xs text-slate-500 dark:text-slate-400">{{ a.category_name }} · {{ a.company }}</p>
             </td>
-            <td class="min-w-48">
+            <td class="min-w-36">
               {{ a.brand_model }}
-              <p class="font-mono text-xs text-slate-500 dark:text-slate-400">{{ a.serial_no }}<span v-if="a.hostname"> · {{ a.hostname }}</span></p>
+              <p class="font-mono text-xs wrap-anywhere text-slate-500 dark:text-slate-400">{{ a.serial_no }}<span v-if="a.hostname"> · {{ a.hostname }}</span></p>
             </td>
-            <td class="whitespace-nowrap">
+            <td class="min-w-32">
               {{ a.holder_name ?? '-' }}
               <p v-if="a.holder_nickname" class="text-xs text-slate-500 dark:text-slate-400">{{ a.holder_nickname }}</p>
             </td>
-            <td class="min-w-36 text-slate-600 dark:text-slate-300">{{ a.department }}</td>
+            <td class="min-w-32 text-slate-600 dark:text-slate-300">{{ a.department }}</td>
+            <td class="min-w-36 max-w-60">
+              <p class="break-words">{{ a.asset_type ?? '-' }}</p>
+              <p v-if="a.remark" class="line-clamp-2 break-words text-xs text-slate-500 dark:text-slate-400" :title="a.remark">{{ a.remark }}</p>
+            </td>
+            <td class="whitespace-nowrap text-slate-600 dark:text-slate-300">{{ fmtFormDate(a.registered_at) || '-' }}</td>
             <td class="whitespace-nowrap">
               <span :class="['rounded-full px-2 py-0.5 text-xs font-semibold', statusTone[a.status]]">{{ meta?.asset_statuses[a.status] }}</span>
               <p v-if="a.open_tickets" class="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">งานค้าง {{ a.open_tickets }}</p>
             </td>
             <td class="whitespace-nowrap text-right" @click.stop>
-              <button type="button" class="btn-secondary px-3 py-2 text-xs" :aria-label="`พิมพ์ QR ${a.asset_code}`" @click="printQr(a.id)">
-                <Icon name="printer" :size="16" /> พิมพ์ QR
+              <button type="button" class="btn-secondary p-2" :title="`พิมพ์ QR ${a.asset_code}`" :aria-label="`พิมพ์ QR ${a.asset_code}`" @click="printQr(a.id)">
+                <Icon name="printer" :size="16" />
               </button>
             </td>
           </tr>
           <tr v-if="g.result && !g.result.data.length">
-            <td colspan="7" class="py-12 text-center text-slate-400">ไม่พบอุปกรณ์</td>
+            <td colspan="9" class="py-12 text-center text-slate-400">ไม่พบอุปกรณ์</td>
           </tr>
         </tbody>
       </table>

@@ -224,7 +224,7 @@ function inspection_bulk_add(string $yearValue, array $body, array $admin): arra
         if (!$candidates) fail("ปี $from ยังไม่มีรายการให้คัดลอก", 422);
     } elseif ($source === 'assets') {
         $company = $body['company'] ?? '';
-        if (!in_array($company, ['', 'ATS', 'INNO'], true)) fail('บริษัทไม่ถูกต้อง', 422);
+        if (!in_array($company, ['', 'ATS', 'INNO', 'HYDRO'], true)) fail('บริษัทไม่ถูกต้อง', 422);
         $s = db()->prepare("SELECT a.id asset_id, a.asset_code, NULL item FROM assets a WHERE a.status <> 'retired' AND (? = '' OR a.company = ?) ORDER BY a.company, a.asset_code");
         $s->execute([$company, $company]);
         $candidates = $s->fetchAll();

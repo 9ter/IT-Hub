@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { api, ApiError, photoUrl, type SignatureNotice, type AdminRow, type Ticket, type TicketStatus, type Approver, type PurchaseFields, type BorrowItem, type ArchiveStatus } from '@/api'
+import { api, ApiError, photoUrl, type SignatureNotice, type AdminRow, type Ticket, type TicketStatus, type Approver, type PurchaseFields, type BorrowItem, type ArchiveStatus, type Approval } from '@/api'
 import Icon from '@/components/Icon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import ServiceRequestPrint from '@/components/ServiceRequestPrint.vue'
@@ -29,6 +29,7 @@ const sendingApproval = ref(false)
 const approvers = ref<Approver[]>([])
 const selectedApprover = ref<number | ''>('')
 const selectedCompletionApprover = ref<number | ''>('')
+const selectedMdApprover = ref<number | ''>('')
 const sendingCompletion = ref(false)
 const refreshing = ref(false)
 const signingIt = ref(false)
@@ -63,19 +64,45 @@ async function signIt() {
   } catch(e) { toast((e as Error).message,'error') }
   finally { signingIt.value = false }
 }
-const completionApproved = computed(() => !!ticket.value?.completion_approval_current && ticket.value.completion_approval?.status === 'approved'
-  && (ticket.value.resolution || '') === f.resolution.trim())
-async function requestCompletion() {
+type CompletionStage = 'completion' | 'completion_md'
+/** Result sign-offs: FM-IT-003 has ผอ./ผจก. only; FM-IT-010 adds ผู้ช่วยกรรมการผู้จัดการ, both needed before closing. */
+const completionRoles = computed(() => {
+  const t = ticket.value
+  if (!t) return []
+  const unchanged = (t.resolution || '') === f.resolution.trim()
+  const role = (key: CompletionStage, label: string, a: Approval | null | undefined, current: boolean | undefined, select: typeof selectedCompletionApprover) => ({
+    key, label, a: a ?? null, select, current: !!current && unchanged,
+    signed: !!a && !!current && unchanged && a.status === 'approved',
+    pending: !!a && !!current && unchanged && a.status === 'pending',
+  })
+  const list = [role('completion', 'ผอ./ผจก. ฝ่ายสนับสนุนและติดตั้ง', t.completion_approval, t.completion_approval_current, selectedCompletionApprover)]
+  if (t.completion_required) list.push(role('completion_md', 'ผู้ช่วยกรรมการผู้จัดการ', t.completion_md_approval, t.completion_md_approval_current, selectedMdApprover))
+  return list
+})
+const completionApproved = computed(() => completionRoles.value.length > 0 && completionRoles.value.every(r => r.signed))
+/** Roles that still need a first request for the current result (the main button sends all of them together). */
+const completionToRequest = computed(() => completionRoles.value.filter(r => !r.signed && !r.pending))
+function syncCompletionSelects(t: Ticket) {
+  selectedCompletionApprover.value = t.completion_approval?.employee_id ?? t.default_completion_approver_id ?? ''
+  selectedMdApprover.value = t.completion_md_approval?.employee_id ?? t.default_completion_md_approver_id ?? ''
+}
+async function requestCompletion(roles?: CompletionStage[]) {
   if (sendingCompletion.value || saving.value) return
   sendingCompletion.value = true
   errors.value = {}
   try {
-    const t = await api.post<Ticket>(`/admin/tickets/${props.id}/completion-approval`, { approver_id: selectedCompletionApprover.value, resolution: f.resolution })
+    const service = !!ticket.value?.completion_required
+    const t = await api.post<Ticket>(`/admin/tickets/${props.id}/completion-approval`, {
+      approver_id: selectedCompletionApprover.value, resolution: f.resolution,
+      ...(service ? { md_approver_id: selectedMdApprover.value } : {}), ...(roles ? { roles } : {}),
+    })
     ticket.value = t
-    selectedCompletionApprover.value = t.completion_approval?.employee_id ?? t.default_completion_approver_id ?? ''
+    syncCompletionSelects(t)
     f.resolution = t.resolution || ''
-    if (t.completion_approval?.mail_status === 'sent') toast(t.type === 'repair' ? 'ส่งอีเมลขอลายเซ็น ผอ./ผจก. รับรองผลงานซ่อมแล้ว' : 'ส่งอีเมลขอลายเซ็น ผอ./ผจก. ก่อนปิดงานแล้ว')
-    else toast(t.completion_approval?.mail_error || 'บันทึกผลแล้ว แต่ส่งอีเมลไม่สำเร็จ', 'error')
+    const rows = [t.completion_approval, ...(service ? [t.completion_md_approval] : [])]
+    const failed = rows.find(a => a?.mail_status === 'failed')
+    if (failed) toast(failed.mail_error || 'บันทึกผลแล้ว แต่ส่งอีเมลไม่สำเร็จ', 'error')
+    else toast(t.type === 'repair' ? 'ส่งอีเมลขอลายเซ็น ผอ./ผจก. รับรองผลงานซ่อมแล้ว' : 'ส่งอีเมลขอลายเซ็นรับรองผลก่อนปิดงานแล้ว')
   } catch(e) { if (e instanceof ApiError) errors.value = e.errors; toast((e as Error).message,'error') }
   finally { sendingCompletion.value = false }
 }
@@ -116,7 +143,7 @@ const f = reactive({
 function fill(t: Ticket) {
   ticket.value = t
   selectedApprover.value = t.approval?.employee_id ?? ''
-  selectedCompletionApprover.value = t.completion_approval?.employee_id ?? t.default_completion_approver_id ?? ''
+  syncCompletionSelects(t)
   Object.assign(f, {
     status: t.status,
     priority: t.priority,
@@ -401,30 +428,36 @@ const signatures = computed(() =>
           </template>
         </section>
         <section v-if="(ticket.completion_required && (!isClosed || ticket.completion_approval)) || (repairSignoff && (ticket.status === 'done' || !isClosed || ticket.completion_approval))" class="card space-y-3 p-5">
-          <h2 class="font-semibold">{{ repairSignoff ? 'ผอ./ผจก. ลงนามรับรองผลงานซ่อม' : 'ผอ./ผจก. รับรองผลก่อนปิดงาน' }}</h2>
+          <h2 class="font-semibold">{{ repairSignoff ? 'ผอ./ผจก. ลงนามรับรองผลงานซ่อม' : 'ผอ./ผจก. และผู้ช่วยกรรมการผู้จัดการ รับรองผลก่อนปิดงาน' }}</h2>
           <p v-if="approvalBlocked" class="text-sm text-amber-800 dark:text-amber-300">รอหัวหน้าฝ่ายลงนามอนุมัติก่อนขอรับรองผลการดำเนินการ</p>
           <p v-else-if="repairSignoff" class="text-sm text-slate-600 dark:text-slate-300">กรอกรายละเอียดการแก้ปัญหา เลือกผู้รับรอง แล้วส่งอีเมลขอลายเซ็น ไม่บังคับ — ปิดงานได้โดยไม่ต้องรอ และลงนามหลังปิดงานได้</p>
-          <p v-else class="text-sm text-slate-600 dark:text-slate-300">กรอกผลการดำเนินการ เลือกผู้รับรอง แล้วส่งอีเมลขอลายเซ็น เมื่อรับรองผลแล้ว IT จึงปิดงานเป็นเสร็จสิ้นได้</p>
-          <template v-if="ticket.completion_approval">
-            <p class="font-medium">{{ ticket.completion_approval.approver_name }} · {{ ticket.completion_approval.approver_email }}</p>
-            <p v-if="!ticket.completion_approval_current || (ticket.resolution || '') !== f.resolution.trim()" class="rounded-lg bg-amber-50 dark:bg-amber-900/40 p-3 text-sm text-amber-800 dark:text-amber-300">ผลการดำเนินการมีการแก้ไข ต้องส่งขอลายเซ็นรับรองใหม่{{ repairSignoff ? '' : 'ก่อนปิดงาน' }}</p>
-            <p v-else class="font-medium text-brand-700 dark:text-brand-300">{{ {pending:'รอ ผอ./ผจก. ลงนามรับรองผล',approved:repairSignoff?'ลงนามรับรองผลแล้ว':'ลงนามรับรองผลแล้ว พร้อมปิดงาน',rejected:'ไม่รับรองผล กรุณาตรวจสอบและส่งใหม่'}[ticket.completion_approval.status] }}</p>
-            <p v-if="ticket.completion_approval.mail_status === 'failed'" class="text-sm text-red-700 dark:text-red-300">{{ ticket.completion_approval.mail_error }}</p>
-            <p v-else-if="ticket.completion_approval.mail_sent_at" class="text-xs text-slate-500 dark:text-slate-400">ส่งอีเมลเมื่อ {{ fmtDateTime(ticket.completion_approval.mail_sent_at) }} · ลิงก์หมดอายุ {{ fmtDateTime(ticket.completion_approval.expires_at) }}</p>
-            <SignatureImage v-if="ticket.completion_approval.signature_data" :src="ticket.completion_approval.signature_data" alt="ลายเซ็น ผอ./ผจก." class="bg-white rounded h-24 max-w-full object-contain" />
-            <p v-if="ticket.completion_approval.signed_at" class="text-sm">ลงนามเมื่อ {{ fmtDateTime(ticket.completion_approval.signed_at) }}</p>
-            <p v-if="ticket.completion_approval.decision_note" class="whitespace-pre-wrap text-sm">หมายเหตุ: {{ ticket.completion_approval.decision_note }}</p>
-            <details class="text-sm"><summary class="cursor-pointer text-slate-500 dark:text-slate-400">ผลที่ส่งขอรับรอง</summary><p class="mt-2 whitespace-pre-wrap">{{ ticket.completion_approval.resolution_snapshot }}</p></details>
-          </template>
-          <template v-if="(!isClosed || (repairSignoff && ticket.status === 'done')) && !completionApproved">
-            <label for="completion_approver" class="label">ผอ./ผจก. ผู้รับรองผล</label>
-            <select id="completion_approver" v-model="selectedCompletionApprover" class="input" :disabled="approvalBlocked || sendingCompletion">
-              <option value="" disabled>เลือกผู้รับรองผล</option>
-              <option v-for="a in approvers" :key="a.id" :value="a.id">{{ a.full_name }} · {{ a.department || '—' }} · {{ (a.companies || [a.company]).join(' / ') }}</option>
-            </select>
-            <p v-if="errors.approver_id" class="field-error">{{ errors.approver_id }}</p>
+          <p v-else class="text-sm text-slate-600 dark:text-slate-300">กรอกผลการดำเนินการ เลือกผู้รับรองทั้งสองตำแหน่ง แล้วส่งอีเมลขอลายเซ็นพร้อมกัน เมื่อลงนามรับรองผลครบทั้งสองตำแหน่งแล้ว IT จึงปิดงานเป็นเสร็จสิ้นได้</p>
+          <div v-for="r in completionRoles" :key="r.key" class="space-y-2" :class="completionRoles.length > 1 ? 'border-t border-slate-200 pt-3 first-of-type:border-t-0 first-of-type:pt-0 dark:border-slate-700' : ''">
+            <h3 v-if="completionRoles.length > 1" class="font-medium">{{ r.label }}</h3>
+            <template v-if="r.a">
+              <p class="font-medium">{{ r.a.approver_name }} · {{ r.a.approver_email }}</p>
+              <p v-if="!r.current" class="rounded-lg bg-amber-50 dark:bg-amber-900/40 p-3 text-sm text-amber-800 dark:text-amber-300">ผลการดำเนินการมีการแก้ไข ต้องส่งขอลายเซ็นรับรองใหม่{{ repairSignoff ? '' : 'ก่อนปิดงาน' }}</p>
+              <p v-else class="font-medium text-brand-700 dark:text-brand-300">{{ {pending:`รอ ${r.key === 'completion_md' ? 'ผู้ช่วยกรรมการผู้จัดการ' : 'ผอ./ผจก.'} ลงนามรับรองผล`,approved:repairSignoff||completionRoles.length > 1?'ลงนามรับรองผลแล้ว':'ลงนามรับรองผลแล้ว พร้อมปิดงาน',rejected:'ไม่รับรองผล กรุณาตรวจสอบและส่งใหม่'}[r.a.status] }}</p>
+              <p v-if="r.a.mail_status === 'failed'" class="text-sm text-red-700 dark:text-red-300">{{ r.a.mail_error }}</p>
+              <p v-else-if="r.a.mail_sent_at && r.a.status === 'pending'" class="text-xs text-slate-500 dark:text-slate-400">ส่งอีเมลเมื่อ {{ fmtDateTime(r.a.mail_sent_at) }} · ลิงก์หมดอายุ {{ fmtDateTime(r.a.expires_at) }}</p>
+              <SignatureImage v-if="r.a.signature_data" :src="r.a.signature_data" :alt="`ลายเซ็น ${r.label}`" class="bg-white rounded h-24 max-w-full object-contain" />
+              <p v-if="r.a.signed_at" class="text-sm">ลงนามเมื่อ {{ fmtDateTime(r.a.signed_at) }}</p>
+              <p v-if="r.a.decision_note" class="whitespace-pre-wrap text-sm">หมายเหตุ: {{ r.a.decision_note }}</p>
+              <details class="text-sm"><summary class="cursor-pointer text-slate-500 dark:text-slate-400">ผลที่ส่งขอรับรอง</summary><p class="mt-2 whitespace-pre-wrap">{{ r.a.resolution_snapshot }}</p></details>
+            </template>
+            <template v-if="(!isClosed || (repairSignoff && ticket.status === 'done')) && !r.signed">
+              <label :for="`approver_${r.key}`" class="label">{{ r.a ? `เปลี่ยนผู้รับอีเมล ${r.label}` : `${r.label} ผู้รับรองผล` }}</label>
+              <select :id="`approver_${r.key}`" v-model="r.select.value" class="input" :disabled="approvalBlocked || sendingCompletion">
+                <option value="" disabled>เลือกผู้รับรองผล</option>
+                <option v-for="a in approvers" :key="a.id" :value="a.id">{{ a.full_name }} · {{ a.department || '—' }} · {{ (a.companies || [a.company]).join(' / ') }}</option>
+              </select>
+              <p v-if="errors[r.key === 'completion_md' ? 'md_approver_id' : 'approver_id']" class="field-error">{{ errors[r.key === 'completion_md' ? 'md_approver_id' : 'approver_id'] }}</p>
+              <button v-if="r.pending" class="btn-secondary" :disabled="approvalBlocked || sendingCompletion || saving || !r.select.value" @click="requestCompletion([r.key])">{{ sendingCompletion ? 'กำลังส่ง...' : 'ส่งอีเมลขอลายเซ็นใหม่' }}</button>
+            </template>
+          </div>
+          <template v-if="(!isClosed || (repairSignoff && ticket.status === 'done')) && completionToRequest.length">
             <p v-if="!f.resolution.trim()" class="text-xs text-slate-500 dark:text-slate-400">กรุณากรอกช่อง “ผลการดำเนินการ” ก่อนส่งขอลายเซ็น</p>
-            <button class="btn-primary" :disabled="approvalBlocked || sendingCompletion || saving || !selectedCompletionApprover || !f.resolution.trim()" @click="requestCompletion">{{ sendingCompletion ? 'กำลังส่ง...' : ticket.completion_approval?.status === 'pending' && ticket.completion_approval_current && (ticket.resolution || '') === f.resolution.trim() ? 'ส่งอีเมลขอลายเซ็นใหม่' : 'บันทึกผลและขอลายเซ็น ผอ./ผจก.' }}</button>
+            <button class="btn-primary" :disabled="approvalBlocked || sendingCompletion || saving || completionToRequest.some(r => !r.select.value) || !f.resolution.trim()" @click="requestCompletion()">{{ sendingCompletion ? 'กำลังส่ง...' : `บันทึกผลและขอลายเซ็น ${completionToRequest.map(r => r.key === 'completion_md' ? 'ผู้ช่วยกรรมการผู้จัดการ' : 'ผอ./ผจก.').join(' และ ')}` }}</button>
           </template>
           <button class="btn-secondary" :disabled="refreshing || sendingCompletion || saving" @click="refreshApproval">{{ refreshing ? 'กำลังตรวจสอบ...' : 'ตรวจสถานะลายเซ็น' }}</button>
         </section>
@@ -543,7 +576,7 @@ const signatures = computed(() =>
                 <input v-model="f.note_public" type="checkbox" class="accent-brand-700" /> ให้ผู้แจ้งเห็นบันทึกนี้
               </label>
             </div>
-            <p v-if="ticket.completion_required && !completionApproved && !isClosed" class="text-xs text-amber-800 dark:text-amber-300">ต้องมีลายเซ็น ผอ./ผจก. รับรองผลล่าสุดก่อนปิดงาน</p>
+            <p v-if="ticket.completion_required && !completionApproved && !isClosed" class="text-xs text-amber-800 dark:text-amber-300">ต้องมีลายเซ็น ผอ./ผจก. และผู้ช่วยกรรมการผู้จัดการ รับรองผลล่าสุดก่อนปิดงาน</p>
             <button class="btn-primary w-full" :disabled="saving || sendingCompletion || purchaseBusy || borrowDeciding" @click="save()">{{ saving ? 'กำลังบันทึก...' : 'บันทึก' }}</button>
             <p v-if="ticket.type === 'repair' && ticket.asset_id && !isClosed" class="text-xs text-slate-500 dark:text-slate-400">
               เมื่อปิดงานเป็น "เสร็จสิ้น" ระบบจะบันทึกประวัติซ่อม (BM) ให้อุปกรณ์อัตโนมัติ
