@@ -113,7 +113,15 @@ function completion_request(int $id, array $body, array $admin): array
             if (in_array($ticket['status'],TICKET_CLOSED_STATUSES,true)) fail('ต้องเปิดงานก่อนขอลายเซ็นรับรองผล',409);
             if ((approval_for_ticket($id)['status'] ?? '') !== 'approved') fail('ต้องให้หัวหน้าฝ่ายลงนามอนุมัติก่อนขอรับรองผล',422);
         }
-        $revision = (int)$ticket['completion_revision'] + ($ticket['resolution'] !== $resolution ? 1 : 0);
+        $emailResult=array_key_exists('email_result',$body)?email_result_parse($body['email_result']):null;
+        if ($emailResult!==null && $ticket['type']!=='email') fail('ใช้ได้เฉพาะคำขอ E-mail',422);
+        $emailChanged=$emailResult!==null && $emailResult!==email_result($ticket);
+        if ($emailChanged) {
+            $details=json_decode($ticket['details']?:'{}',true);
+            $details['email_result']=$emailResult;
+            $ticket['details']=json_encode($details,JSON_UNESCAPED_UNICODE);
+        }
+        $revision = (int)$ticket['completion_revision'] + ($ticket['resolution'] !== $resolution || $emailChanged ? 1 : 0);
         $ticket['completion_revision'] = $revision;
         $ticket['resolution'] = $resolution;
         $plan = [];
@@ -139,6 +147,7 @@ function completion_request(int $id, array $body, array $admin): array
             if ($resend && $latest['expires_at'] && strtotime($latest['expires_at'])-7*86400 > time()-60) fail('กรุณารอ 1 นาทีก่อนส่งอีกครั้ง',429);
         }
         $pdo->prepare('UPDATE tickets SET resolution=?,completion_revision=? WHERE id=?')->execute([$resolution,$revision,$id]);
+        if ($emailChanged) $pdo->prepare('UPDATE tickets SET details=? WHERE id=?')->execute([$ticket['details'],$id]);
         it_signature_capture($ticket,$admin);
         foreach ($sends as $stage => $resend) {
             if ($resend) continue;

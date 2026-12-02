@@ -85,7 +85,7 @@ type CompletionStage = 'completion' | 'completion_md'
 const completionRoles = computed(() => {
   const t = ticket.value
   if (!t) return []
-  const unchanged = (t.resolution || '') === f.resolution.trim()
+  const unchanged = (t.resolution || '') === f.resolution.trim() && !emailResultDirty.value
   const role = (key: CompletionStage, label: string, a: Approval | null | undefined, current: boolean | undefined, select: typeof selectedCompletionApprover) => ({
     key, label, a: a ?? null, select, current: !!current && unchanged,
     signed: !!a && !!current && unchanged && a.status === 'approved',
@@ -103,18 +103,20 @@ function syncCompletionSelects(t: Ticket) {
   selectedMdApprover.value = t.completion_md_approval?.employee_id ?? t.default_completion_md_approver_id ?? ''
 }
 async function requestCompletion(roles?: CompletionStage[]) {
-  if (sendingCompletion.value || saving.value) return
+  if (sendingCompletion.value || saving.value || readingResultImages.value) return
   sendingCompletion.value = true
   errors.value = {}
   try {
     const service = !!ticket.value?.completion_required && ticket.value.type === 'service'
     const t = await api.post<Ticket>(`/admin/tickets/${props.id}/completion-approval`, {
       approver_id: selectedCompletionApprover.value, resolution: f.resolution,
+      ...(ticket.value?.type==='email'?{email_result:f.email_result}:{}),
       ...(service ? { md_approver_id: selectedMdApprover.value } : {}), ...(roles ? { roles } : {}),
     })
     ticket.value = t
     syncCompletionSelects(t)
     f.resolution = t.resolution || ''
+    if(t.email_result) f.email_result=structuredClone(t.email_result)
     const rows = [t.completion_approval, ...(service ? [t.completion_md_approval] : [])]
     const failed = rows.find(a => a?.mail_status === 'failed')
     if (failed) toast(failed.mail_error || 'บันทึกผลแล้ว แต่ส่งอีเมลไม่สำเร็จ', 'error')
@@ -149,12 +151,37 @@ const f = reactive({
   priority: 'normal',
   assigned_to: '' as string | number,
   resolution: '',
+  email_result: {created:false, assigned_email:'', images:[] as string[]},
   fix_method: '',
   outsource_vendor: '',
   note: '',
   note_public: true,
   purchase_fields: {vendor:'',vendor_phone:'',quotation:'',quotation_date:'',amount:'',vat:''} as PurchaseFields,
 })
+
+const emailResultDirty = computed(()=>ticket.value?.type==='email' && JSON.stringify(f.email_result)!==JSON.stringify(ticket.value.email_result||{created:ticket.value.status==='done',assigned_email:'',images:[]}))
+const readingResultImages=ref(false)
+async function addResultImages(event:Event) {
+  const input=event.target as HTMLInputElement
+  const files=Array.from(input.files||[])
+  if(f.email_result.images.length+files.length>4){toast('แนบรูปได้ไม่เกิน 4 รูป','error');input.value='';return}
+  readingResultImages.value=true
+  try {
+    const images:string[]=[]
+    for(const file of files){
+      if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>8*1024*1024) throw new Error('รองรับ JPG, PNG, WebP ขนาดไม่เกิน 8 MB')
+      const bitmap=await createImageBitmap(file)
+      const scale=Math.min(1,1280/Math.max(bitmap.width,bitmap.height))
+      const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale))
+      const ctx=canvas.getContext('2d')!;ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close()
+      const image=canvas.toDataURL('image/jpeg',0.8)
+      if(image.length>680000)throw new Error('รูปมีรายละเอียดมากเกินไป กรุณาย่อรูปแล้วลองใหม่')
+      images.push(image)
+    }
+    f.email_result.images.push(...images)
+  } catch(e){toast((e as Error).message,'error')}
+  finally{readingResultImages.value=false;input.value=''}
+}
 
 function fill(t: Ticket) {
   ticket.value = t
@@ -165,6 +192,7 @@ function fill(t: Ticket) {
     priority: t.priority,
     assigned_to: t.assigned_to ?? '',
     resolution: t.resolution ?? '',
+    email_result: structuredClone(t.email_result || {created:t.status==='done',assigned_email:'',images:[]}),
     fix_method: t.fix_method ?? '',
     outsource_vendor: t.outsource_vendor ?? '',
     note: '',
@@ -211,7 +239,7 @@ api.get<AdminRow[]>('/admin/admins').then((a) => (admins.value = a))
 api.get<Approver[]>('/approvers').then((a) => (approvers.value = a)).catch(() => {})
 
 async function save(overrides: Partial<typeof f> = {}) {
-  if(purchaseBusy.value||borrowDeciding.value)return
+  if(purchaseBusy.value||borrowDeciding.value||readingResultImages.value)return
   Object.assign(f, overrides)
   saving.value = true
   errors.value = {}
@@ -221,6 +249,7 @@ async function save(overrides: Partial<typeof f> = {}) {
       priority: f.priority,
       assigned_to: f.assigned_to === '' ? null : Number(f.assigned_to),
       resolution: f.resolution,
+      ...(ticket.value?.type==='email'?{email_result:f.email_result}:{}),
       fix_method: f.fix_method || null,
       outsource_vendor: f.outsource_vendor,
       note: f.note,
@@ -515,8 +544,8 @@ const signatures = computed(() =>
           <template v-else>
             <p class="text-sm text-slate-600 dark:text-slate-300">ระบบใช้ลายเซ็นประจำบัญชีของเจ้าหน้าที่ที่ส่งผลดำเนินการหรือปิดงาน และบันทึกไว้ในเอกสารของใบงานนี้</p>
             <RouterLink to="/admin/admins" class="inline-block text-sm font-medium text-brand-700 dark:text-brand-300">{{ ownSignatureAvailable ? 'จัดการลายเซ็นในหน้าผู้ดูแลระบบ' : 'เพิ่มลายเซ็นของฉันในหน้าผู้ดูแลระบบ' }}</RouterLink>
-            <p v-if="(ticket.resolution || '') !== f.resolution.trim() || !ticket.resolution" class="text-xs text-slate-500 dark:text-slate-400">กรุณาบันทึกผลการดำเนินการก่อนลงนามในใบงานนี้</p>
-            <button v-if="ownSignatureAvailable && !['rejected','cancelled'].includes(ticket.status)" class="btn-secondary" :disabled="signingIt || saving || sendingCompletion || approvalBlocked || !ticket.resolution || (ticket.resolution || '') !== f.resolution.trim()" @click="signIt">{{ signingIt ? 'กำลังลงนาม...' : 'ลงนามเจ้าหน้าที่ IT ด้วยลายเซ็นของฉัน' }}</button>
+            <p v-if="((ticket.resolution || '') !== f.resolution.trim() || emailResultDirty) || !ticket.resolution" class="text-xs text-slate-500 dark:text-slate-400">กรุณาบันทึกผลการดำเนินการก่อนลงนามในใบงานนี้</p>
+            <button v-if="ownSignatureAvailable && !['rejected','cancelled'].includes(ticket.status)" class="btn-secondary" :disabled="signingIt || saving || sendingCompletion || approvalBlocked || !ticket.resolution || ((ticket.resolution || '') !== f.resolution.trim() || emailResultDirty)" @click="signIt">{{ signingIt ? 'กำลังลงนาม...' : 'ลงนามเจ้าหน้าที่ IT ด้วยลายเซ็นของฉัน' }}</button>
           </template>
         </section>
 
@@ -607,6 +636,14 @@ const signatures = computed(() =>
               <label class="label" for="vendor">ร้าน / บริษัทที่ส่งซ่อม</label>
               <input id="vendor" v-model="f.outsource_vendor" class="input" />
             </div>
+            <fieldset v-if="ticket.type==='email'" class="space-y-3 border border-slate-300 dark:border-slate-600 rounded-xl p-3" :disabled="saving || sendingCompletion || readingResultImages">
+              <legend class="font-semibold text-sm">ส่วนที่ 2 : สำหรับฝ่าย IT</legend>
+              <label class="flex gap-2 text-sm"><input v-model="f.email_result.created" type="checkbox" /> ดำเนินการสร้าง E-mail เรียบร้อยแล้ว</label>
+              <div><label class="label" for="assigned_email">E-mail ที่ได้รับ</label><input id="assigned_email" v-model="f.email_result.assigned_email" type="email" maxlength="254" class="input" placeholder="name@example.com" /></div>
+              <div><label class="label" for="result_images">รูปประกอบผลการดำเนินงาน (สูงสุด 4 รูป)</label><input id="result_images" type="file" multiple accept="image/jpeg,image/png,image/webp" class="input" @change="addResultImages" /></div>
+              <p class="text-xs text-slate-500">{{readingResultImages?'กำลังเตรียมรูป...':'ระบบย่อรูปให้อัตโนมัติ ข้อความและรูปจะแสดงให้ผู้แจ้งเมื่อปิดงาน'}}</p>
+              <div v-for="(src,i) in f.email_result.images" :key="i" class="space-y-1"><img :src="src" :alt="`รูปผลการดำเนินงาน ${i+1}`" class="max-h-40 w-full object-contain rounded" /><button type="button" class="btn-secondary text-xs" @click="f.email_result.images.splice(i,1)">ลบรูป {{i+1}}</button></div>
+            </fieldset>
             <div>
               <label class="label" for="resolution">{{ ticket.type === 'repair' ? 'รายละเอียดการแก้ปัญหา' : 'ผลการดำเนินการ' }}</label>
               <textarea id="resolution" v-model="f.resolution" rows="3" :class="['input', errors.resolution && 'input-error']" placeholder="ผู้แจ้งจะเห็นข้อความนี้เมื่อปิดงาน" />

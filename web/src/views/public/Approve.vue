@@ -19,6 +19,7 @@ interface Document {
   approver_name: string; approver_company: string; approver_department: string | null
   expires_at: string; asset_code: string | null; asset_model: string | null
   saved_signature_data: string | null; saved_signature_hash: string | null
+  can_save_signature?: boolean
 }
 const route = useRoute()
 const token = computed(() => route.hash.slice(1))
@@ -38,6 +39,9 @@ const signatureMode = ref<'saved' | 'draw'>('draw')
 const hasSavedSignature = computed(() => !!doc.value?.saved_signature_data && !!doc.value?.saved_signature_hash)
 const hasSignature = computed(() => signatureMode.value === 'saved' ? hasSavedSignature.value : !!signature.value)
 const consent = ref(false)
+// Signer may keep a newly drawn signature for next time (replaces any saved one).
+const saveSignature = ref(false)
+const signatureSaved = ref(false)
 const decision = ref('approved')
 const decisionWording=computed(()=>isPurchaseSigning.value?(decision.value==='approved'?'รับรองเอกสารจัดซื้อฉบับที่แสดง':'ไม่รับรองเอกสารจัดซื้อฉบับที่แสดง'):isCompletion.value?(decision.value==='approved'?(isRepair.value?'รับรองผลงานซ่อม':'รับรองผลการดำเนินการก่อนปิดงาน'):'ไม่รับรองผลการดำเนินการ'):(decision.value==='approved'?'อนุมัติคำขอนี้':'ไม่อนุมัติคำขอนี้'))
 const note = ref('')
@@ -50,6 +54,8 @@ watch(token, async (value) => {
   doc.value = null
   result.value = ''
   consent.value = false
+  saveSignature.value = false
+  signatureSaved.value = false
   signature.value = ''
   signatureMode.value = 'draw'
   try {
@@ -65,10 +71,12 @@ async function submit() {
   if (!hasSignature.value || !consent.value) { formError.value = 'กรุณาเลือกลายเซ็นหรือวาดใหม่ และยืนยันการลงนาม'; return }
   saving.value = true
   try {
-    const res = await api.post<{status:string}>('/approval/decide', { token: token.value, decision: decision.value,
+    const res = await api.post<{status:string;signature_saved?:boolean}>('/approval/decide', { token: token.value, decision: decision.value,
       signature_data: signatureMode.value === 'draw' ? signature.value : '', use_saved_signature: signatureMode.value === 'saved',
       saved_signature_hash: signatureMode.value === 'saved' ? doc.value?.saved_signature_hash : null,
+      save_signature: signatureMode.value === 'draw' && saveSignature.value,
       decision_note: note.value, consent: consent.value })
+    signatureSaved.value = !!res.signature_saved
     result.value = res.status
     signature.value = ''
   } catch (e) { formError.value = (e as Error).message }
@@ -85,6 +93,7 @@ async function submit() {
     <section v-else-if="result" class="card space-y-3 p-6 text-center">
       <h2 class="text-xl font-bold text-brand-700 dark:text-brand-300">บันทึกการลงนาม{{ isCompletion ? (result === 'approved' ? 'รับรองผล' : 'ไม่รับรองผล') : (result === 'approved' ? 'อนุมัติ' : 'ไม่อนุมัติ') }}แล้ว</h2>
       <p>เลขที่ {{ doc?.ticket_no }} · ระบบบันทึกลายเซ็นและวันเวลาลงนามเรียบร้อยแล้ว</p>
+      <p v-if="signatureSaved" class="text-sm text-green-700 dark:text-green-300">บันทึกลายเซ็นนี้ไว้ใช้ครั้งต่อไปแล้ว</p>
       <p v-if="isPurchaseSigning" class="text-sm text-slate-500 dark:text-slate-400">บันทึกการลงนามเอกสารจัดซื้อแล้ว สถานะงาน IT ไม่เปลี่ยน</p>
       <p v-else-if="isRepair" class="text-sm text-slate-500 dark:text-slate-400">บันทึกการลงนามใบแจ้งซ่อมแล้ว สถานะงาน IT ไม่เปลี่ยน</p>
       <p class="text-sm text-slate-500 dark:text-slate-400">ลิงก์นี้ใช้ลงนามซ้ำไม่ได้ สามารถปิดหน้านี้ได้</p>
@@ -124,6 +133,7 @@ async function submit() {
           <p v-if="isRepair" class="mt-2 text-sm">ลงนามได้แม้ IT ปิดงานแล้ว การพิจารณานี้ไม่เปลี่ยนสถานะงาน</p>
           <template v-if="isPurchaseSigning"><p v-for="(label,key) in {vendor:'บริษัท / ร้าน',vendor_phone:'โทรศัพท์ผู้ขาย',quotation:'ใบเสนอราคา',quotation_date:'วันที่ใบเสนอราคา',amount:'รวมเป็นเงิน (บาท)',vat:'VAT'}" v-show="doc.purchase_fields?.[key]" :key="key" class="mt-2 [overflow-wrap:anywhere]"><b>{{label}}:</b> {{key==='vat'?(doc.purchase_fields?.[key]==='included'?'รวม VAT':'ไม่รวม VAT'):doc.purchase_fields?.[key]}}</p><p class="mt-2 text-sm">ลงนามเอกสารได้แม้ IT ปิดงานแล้ว การพิจารณานี้ไม่เปลี่ยนสถานะงาน</p></template>
           <p class="mt-2 whitespace-pre-wrap">{{ doc.resolution_snapshot }}</p>
+          <div v-if="isEmail && details.email_result" class="mt-3 space-y-2"><p v-if="details.email_result.created">ดำเนินการสร้าง E-mail เรียบร้อยแล้ว</p><p>E-mail ที่ได้รับ: {{details.email_result.assigned_email || '—'}}</p><img v-for="(src,i) in details.email_result.images" :key="String(i)" :src="src" :alt="`รูปผลการดำเนินงาน ${Number(i)+1}`" class="max-h-96 max-w-full rounded" /></div>
         </div>
       </section>
       <form class="card mt-4 space-y-4 p-5" @submit.prevent="submit">
@@ -133,14 +143,15 @@ async function submit() {
         <div class="space-y-3">
           <p class="label">ลายเซ็น *</p>
           <div v-if="hasSavedSignature" class="flex flex-wrap gap-3 text-sm">
-            <label class="choice"><input v-model="signatureMode" type="radio" value="saved" /> ใช้ลายเซ็นจาก E-Procurement</label>
+            <label class="choice"><input v-model="signatureMode" type="radio" value="saved" /> ใช้ลายเซ็นที่บันทึกไว้</label>
             <label class="choice"><input v-model="signatureMode" type="radio" value="draw" /> วาดลายเซ็นใหม่</label>
           </div>
           <div v-if="signatureMode === 'saved' && hasSavedSignature" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-3">
-            <SignatureImage :src="doc.saved_signature_data!" alt="ลายเซ็นจาก E-Procurement" class="bg-white rounded mx-auto h-28 max-w-full object-contain" />
+            <SignatureImage :src="doc.saved_signature_data!" alt="ลายเซ็นที่บันทึกไว้" class="bg-white rounded mx-auto h-28 max-w-full object-contain" />
             <p class="mt-2 text-center text-xs text-slate-500 dark:text-slate-400">{{ doc.approver_name }} · ลายเซ็นนี้จะบันทึกกับคำขอเมื่อกดยืนยันการลงนาม</p>
           </div>
           <SignaturePad v-else v-model="signature" />
+          <label v-if="signatureMode === 'draw' && doc.can_save_signature" class="flex items-start gap-2 text-sm"><input v-model="saveSignature" type="checkbox" class="mt-1" /><span>{{ hasSavedSignature ? 'บันทึกลายเซ็นนี้แทนลายเซ็นเดิม ไว้ใช้ครั้งต่อไป' : 'บันทึกลายเซ็นนี้ไว้ใช้ครั้งต่อไป' }} <span class="block text-xs text-slate-500 dark:text-slate-400">ครั้งหน้าที่มีเอกสารขอลายเซ็น เลือก “ใช้ลายเซ็นที่บันทึกไว้” ได้เลย (ยังต้องกดยืนยันทุกครั้ง)</span></span></label>
         </div>
         <label class="flex items-start gap-2 text-sm"><input v-model="consent" type="checkbox" class="mt-1" required /><span>ข้าพเจ้า {{ doc.approver_name }} ตรวจสอบ{{ isPurchaseSigning?'เอกสารจัดซื้อ':isCompletion ? 'ผลการดำเนินการ' : 'คำขอ' }}ข้างต้น และยืนยันใช้ลายเซ็นนี้เพื่อ{{decisionWording}}</span></label>
         <p class="text-xs text-slate-500 dark:text-slate-400">ลิงก์หมดอายุ {{ fmtDateTime(doc.expires_at) }} · กดยืนยันได้ครั้งเดียว</p>

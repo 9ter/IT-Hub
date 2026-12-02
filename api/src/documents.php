@@ -275,10 +275,10 @@ function document_token(string $token,bool $lock=false): array
 function document_approval_view(array $body,?PDO $source=null): array
 {
     [$a,$d]=document_token(is_string($body['token']??null)?$body['token']:'');
-    $sig=$a['employee_id']?employee_saved_signature((int)$a['employee_id'],$a['signer_email'],$source,false):null;
+    $sig=$a['employee_id']?employee_saved_signature((int)$a['employee_id'],$a['signer_email'],false):null;
     $view=document_detail((int)$d['id']);unset($view['data']['signers'],$view['logs'],$view['created_by'],$view['source_key']);
     foreach($view['signatures'] as &$step) unset($step['signer_email'],$step['employee_id'],$step['admin_id'],$step['mail_error']);unset($step);
-    return ['document'=>$view,'definition'=>document_forms()[$d['form_code']],'role_label'=>$a['role_label'],'signer_name'=>$a['signer_name'],'expires_at'=>$a['expires_at'],'saved_signature_data'=>$sig,'saved_signature_hash'=>$sig?hash('sha256',$sig):null];
+    return ['document'=>$view,'definition'=>document_forms()[$d['form_code']],'role_label'=>$a['role_label'],'signer_name'=>$a['signer_name'],'expires_at'=>$a['expires_at'],'saved_signature_data'=>$sig,'saved_signature_hash'=>$sig?hash('sha256',$sig):null,'can_save_signature'=>$a['employee_id']?employee_signature_can_remember((int)$a['employee_id'],$a['signer_email']):false];
 }
 
 function document_decide(array $body,?array $actor=null,?int $documentId=null,?PDO $source=null): array
@@ -289,7 +289,7 @@ function document_decide(array $body,?array $actor=null,?int $documentId=null,?P
     $in->check();
     $token=is_string($body['token']??null)?$body['token']:'';
     $initial=$actor?null:document_token($token);
-    $pdo=db();$pdo->beginTransaction();
+    $pdo=db();$pdo->beginTransaction();$remembered=false;
     try {
         if ($actor) {
             $d=document_get($documentId,true);
@@ -304,10 +304,13 @@ function document_decide(array $body,?array $actor=null,?int $documentId=null,?P
             document_get((int)$initial[1]['id'],true);[$a,$d]=document_token($token,true);
             $useSaved=$in->bool('use_saved_signature');
             if ($useSaved) {
-                $signature=$a['employee_id']?employee_saved_signature((int)$a['employee_id'],$a['signer_email'],$source,false):null;
+                $signature=$a['employee_id']?employee_saved_signature((int)$a['employee_id'],$a['signer_email'],false):null;
                 $expected=$in->str('saved_signature_hash',64,true);$in->check();
                 if (!$signature || !hash_equals(hash('sha256',$signature),$expected)) fail('ลายเซ็นต้นทางเปลี่ยนแล้ว กรุณาโหลดใหม่และตรวจสอบอีกครั้ง',409);
-            } else {$signature=validate_signature($in);$in->check();}
+            } else {$signature=validate_signature($in);$in->check();
+                // Signer chose to keep this drawn signature for next time (replaces the saved one).
+                if ($in->bool('save_signature')&&$a['employee_id']&&employee_signature_remember((int)$a['employee_id'],$a['signer_email'],$signature)) {$remembered=true;document_log((int)$d['id'],$a['role_label'].' บันทึกลายเซ็นที่วาดไว้ใช้ครั้งต่อไป',null);}
+            }
         }
         $pdo->prepare('UPDATE it_document_signatures SET status=?,signature_data=?,decision_note=?,signed_at=NOW(),signed_ip=? WHERE id=?')->execute([$decision,$signature,$note,client_ip(),$a['id']]);
         document_log((int)$d['id'],$a['role_label'].' ยืนยัน'.($decision==='approved'?'ลงนาม / รับรอง':'ไม่อนุมัติ / ไม่รับรอง'),$actor['id']??null);
@@ -316,7 +319,7 @@ function document_decide(array $body,?array $actor=null,?int $documentId=null,?P
         $pdo->commit();
     } catch(Throwable $e) {$pdo->rollBack();throw $e;}
     document_send_pending((int)$d['id']);
-    return $actor?document_detail((int)$d['id']):['status'=>$decision];
+    return $actor?document_detail((int)$d['id']):['status'=>$decision,'signature_saved'=>$remembered];
 }
 
 function document_cancel(int $id,array $actor): array

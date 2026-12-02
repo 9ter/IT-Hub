@@ -33,6 +33,11 @@ return [
         'chromium' => '/var/lib/it-hub/archive/chromium/chrome',
     ],
 
+    // ไฟล์สถานะการเชื่อมต่อระบบจัดซื้อ (กันลองเชื่อมต่อซ้ำตอนล่ม) ค่าเริ่มต้น: ../epro ข้าง nas.state_dir
+    'epro' => [
+        'state_dir' => '/var/lib/it-hub/epro',
+    ],
+
     // จำกัดจำนวนคำขอจากผู้ใช้ทั่วไปต่อ IP ใน 10 นาที
     'public_submit_limit' => 10,
     'completion_default_approver_name' => 'สมไชย อักษร',

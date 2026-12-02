@@ -123,7 +123,10 @@ export interface TicketLog {
   admin_name: string | null
 }
 
+export interface EmailResult { created: boolean; assigned_email: string; images: string[] }
+
 export interface PublicTicket {
+  email_result?: EmailResult
   borrow_approval_status?: 'pending'|'approved'|'rejected'
   approval_status: 'pending' | 'approved' | 'rejected' | null
   ticket_no: string
@@ -176,6 +179,7 @@ export interface SignatureNotice {
 }
 
 export interface Ticket extends TicketRow {
+  email_result?: EmailResult
   request_edit_version?: string
   request_edit_return?: RequestEditReturn|null
   request_edit_history?: {id:number;admin_id:number|null;admin_name:string|null;edit_request_id:number|null;reason:string;before_snapshot:string;after_snapshot:string;created_at:string}[]

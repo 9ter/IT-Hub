@@ -109,7 +109,7 @@ onMounted(prepare);defineExpose({prepare})
           <h2>ส่วนที่ 1 : สำหรับผู้ขอใช้ E-mail</h2><DocumentFields :document="document" :definition="definition" :keys="requestKeys" />
           <DocumentSignatures :document="document" :definition="definition" :keys="requestSigns" />
           <p class="doc-legend">หมายเหตุ: รูปแบบ E-mail มาตรฐาน คือ ชื่อจริงภาษาอังกฤษ.อักษรตัวแรกของนามสกุล@atthasan.com</p>
-          <h2>ส่วนที่ 2 : สำหรับฝ่ายเทคโนโลยีสารสนเทศ</h2><p>{{document.status==='approved'?'☑':'□'}} ดำเนินการสร้าง E-mail เรียบร้อยแล้ว</p><DocumentFields :document="document" :definition="definition" :keys="completionKeys" />
+          <h2>ส่วนที่ 2 : สำหรับฝ่ายเทคโนโลยีสารสนเทศ</h2><p>{{(document.data.fields.email_created==='yes'||(!document.data.fields.email_created&&document.status==='approved'))?'☑':'□'}} ดำเนินการสร้าง E-mail เรียบร้อยแล้ว</p><DocumentFields :document="document" :definition="definition" :keys="completionKeys" />
           <p class="doc-legend">ข้อมูลสำหรับเข้าใช้งานส่งให้พนักงานผ่านช่องทางส่วนบุคคล กรุณาเปลี่ยนรหัสผ่านเมื่อเข้าใช้งานครั้งแรก</p>
           <DocumentSignatures :document="document" :definition="definition" :keys="completionSigns" />
         </template>
@@ -131,9 +131,13 @@ onMounted(prepare);defineExpose({prepare})
       </div>
       <footer>{{code==='FM-IT-007.1'?'FM-IT-007':code}}, {{definition.rev}}<span>{{document.document_no}}</span></footer>
     </article>
+    <article v-for="(src,i) in (code==='FM-IT-009' && Array.isArray(document.data.fields.result_images)?document.data.fields.result_images:[])" :key="i" class="doc-sheet result-attachment">
+      <h2>รูปประกอบผลการดำเนินงาน · {{document.document_no}} · {{i+1}}</h2><img :src="src" :alt="`รูปผลการดำเนินงาน ${i+1}`" />
+    </article>
   </div>
 </template>
 <style scoped>
+.result-attachment{break-before:page;padding-top:10mm}.result-attachment img{display:block;max-width:100%;max-height:230mm;margin:5mm auto;object-fit:contain}
 .document-print{display:none;color:#000;font-family:'Noto Serif Thai',serif;font-size:9pt;line-height:1.45}
 .document-print.preview{display:block;overflow-x:auto;margin-top:24px;padding:16px;background:#cbd5e1}
 .doc-sheet{width:186mm;background:#fff;padding:0;margin:auto}.landscape .doc-sheet{width:276mm}

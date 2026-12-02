@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import { api } from './api'
 import atsLogo from '@/assets/ats-logo.png'
 
-/** บริษัทจากระบบจัดซื้อ (E-Procurement) — อ่านอย่างเดียวผ่าน /api/companies */
+/** บริษัท (คัดลอกจากระบบจัดซื้อ เก็บใน IT Hub) ผ่าน /api/companies */
 export interface Company {
   id: number
   code: string

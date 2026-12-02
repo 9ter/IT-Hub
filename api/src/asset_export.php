@@ -38,7 +38,7 @@ function asset_export_sheets(array $query): array
     return ['filters' => $filters, 'sheets' => $sheets];
 }
 
-/** Logo as in the original workbook (ATS/INNO); HYDRO uses its E-Procurement logo when one is available. */
+/** Logo as in the original workbook (ATS/INNO); HYDRO uses the logo stored in IT Hub (copied from E-Procurement). */
 function asset_export_logo(string $company): ?array
 {
     $file = dirname(__DIR__) . '/resources/fm-it-001/logo-' . strtolower($company) . '.png';
@@ -48,9 +48,7 @@ function asset_export_logo(string $company): ?array
             $data = null;
             foreach (public_companies() as $c) {
                 if ($c['name'] !== ASSET_EXPORT_NAMES[$company] || !$c['logo_version']) continue;
-                $s = company_source()->prepare('SELECT logo_data FROM purchase_companies WHERE id = ?');
-                $s->execute([$c['id']]);
-                $data = $s->fetchColumn() ?: null;
+                $data = company_logo_bytes($c['id'])['data'] ?? null;
             }
         } catch (Throwable $e) {
             error_log('[it-hub] asset export logo: ' . $e->getMessage());

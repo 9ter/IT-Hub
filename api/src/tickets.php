@@ -148,10 +148,34 @@ function ticket_logs(int $ticketId, bool $publicOnly): array
 }
 
 /** หน้าติดตามสถานะสำหรับคนทั่วไป — ไม่แสดงข้อมูลส่วนตัวของผู้แจ้ง */
+/** IT result only; embedded raster images stay with the revision/archive, never public uploads. */
+function email_result_parse(mixed $raw): array
+{
+    if (!is_array($raw)) fail('ข้อมูลผลการดำเนินการไม่ถูกต้อง',422);
+    $email = $raw['assigned_email'] ?? '';
+    if (!is_string($email) || strlen($email)>254 || ($email!=='' && !filter_var(trim($email),FILTER_VALIDATE_EMAIL))) fail('กรุณากรอก E-mail ที่ได้รับให้ถูกต้อง',422);
+    $images=$raw['images']??[];
+    if (!is_array($images) || !array_is_list($images) || count($images)>4) fail('แนบรูปได้ไม่เกิน 4 รูป',422);
+    foreach ($images as $image) {
+        if (!is_string($image) || strlen($image)>700000 || !preg_match('~^data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$~D',$image,$m)) fail('รองรับรูป JPG, PNG, WebP ขนาดไม่เกิน 500 KB ต่อรูป',422);
+        $bytes=base64_decode($m[2],true);
+        $size=$bytes===false?false:@getimagesizefromstring($bytes);
+        if (!$size || strlen($bytes)>512000 || $size['mime']!=='image/'.$m[1] || $size[0]>2560 || $size[1]>2560 || $size[0]*$size[1]>4000000) fail('รูปไม่ถูกต้องหรือมีขนาดใหญ่เกินไป',422);
+    }
+    if (isset($raw['created']) && !is_bool($raw['created'])) fail('สถานะสร้าง E-mail ไม่ถูกต้อง',422);
+    return ['created'=>$raw['created']??false,'assigned_email'=>trim($email),'images'=>$images];
+}
+
+function email_result(array $ticket): array
+{
+    $details=is_array($ticket['details']??null)?$ticket['details']:json_decode($ticket['details']??'{}',true);
+    return $details['email_result']??['created'=>$ticket['status']==='done','assigned_email'=>'','images'=>[]];
+}
+
 function ticket_public(string $ticketNo): array
 {
     $stmt = db()->prepare('SELECT t.id, t.ticket_no, t.type, t.title, t.status, t.priority, t.resolution,
-            t.created_at, t.started_at, t.finished_at, a.asset_code
+            t.created_at, t.started_at, t.finished_at, t.details, a.asset_code
         FROM tickets t LEFT JOIN assets a ON a.id = t.asset_id AND t.type = \'repair\' WHERE t.ticket_no = ? AND t.deleted_at IS NULL');
     $stmt->execute([strtoupper(trim($ticketNo))]);
     $ticket = $stmt->fetch() ?: fail('ไม่พบคำขอเลขที่ ' . $ticketNo, 404);
@@ -161,7 +185,8 @@ function ticket_public(string $ticketNo): array
         $ticket['resolution'] = null;
     }
     if ($ticket['type']==='borrow') $ticket['borrow_approval_status']=borrow_approval_for_ticket($ticket)['status'];
-    unset($ticket['id']);
+    if ($ticket['type']==='email' && $ticket['status']==='done') $ticket['email_result']=email_result($ticket);
+    unset($ticket['id'], $ticket['details']);
     $s = db()->prepare('SELECT status FROM ticket_approvals WHERE ticket_id=(SELECT id FROM tickets WHERE ticket_no=?) AND stage=\'request\'');
     $s->execute([$ticket['ticket_no']]);
     $ticket['approval_status'] = $s->fetchColumn() ?: null;
@@ -185,6 +210,7 @@ function ticket_admin(int $id): array
         $ticket['location'] = null;
     }
     $ticket['details'] = json_decode((string)$ticket['details'], true) ?: [];
+    if ($ticket['type']==='email') $ticket['email_result']=email_result($ticket);
     $ticket['has_photo'] = $ticket['photo_path'] !== null;
     unset($ticket['photo_path']);
     $ticket['logs'] = ticket_logs($id, false);
@@ -280,6 +306,8 @@ function update_ticket(int $id, array $body, array $admin): array
     if ($in->has('outsource_vendor')) {
         $changes['outsource_vendor'] = $in->str('outsource_vendor', 150, false, 'ร้าน/บริษัทภายนอก');
     }
+    $emailResult=$in->has('email_result')?email_result_parse($body['email_result']):null;
+    if ($emailResult!==null && $ticket['type']!=='email') fail('ใช้ได้เฉพาะคำขอ E-mail',422);
     $note = $in->str('note', 2000, false, 'บันทึก');
     $notePublic = $in->bool('note_public', true);
     $purchaseFields=$in->has('purchase_fields')?purchase_fields_parse($body['purchase_fields']):null;
@@ -326,6 +354,13 @@ function update_ticket(int $id, array $body, array $admin): array
             fail('ต้องให้หัวหน้าฝ่าย / ผู้อนุมัติลงนามอนุมัติก่อนดำเนินการ', 422, ['status'=>'ยังไม่ได้รับการอนุมัติ']);
         }
         $resultChanged = array_key_exists('resolution',$changes) && $changes['resolution'] !== $current['resolution'];
+        $emailChanged=$emailResult!==null && $emailResult!==email_result($current);
+        if ($emailChanged) {
+            $details=json_decode($current['details']?:'{}',true);
+            $details['email_result']=$emailResult;
+            $changes['details']=json_encode($details,JSON_UNESCAPED_UNICODE);
+            $resultChanged=true;
+        }
         $procurementChanged=$purchaseFields!==null && $purchaseFields!==purchase_fields($current);
         if($procurementChanged){$details=json_decode($current['details']?:'{}',true);$details['procurement']=$purchaseFields;$changes['details']=json_encode($details,JSON_UNESCAPED_UNICODE);}
         $reopened = $statusChanged && in_array($current['status'],TICKET_CLOSED_STATUSES,true) && !in_array($newStatus,TICKET_CLOSED_STATUSES,true);

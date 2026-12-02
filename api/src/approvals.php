@@ -176,12 +176,12 @@ function approval_by_token(string $token): array
     return $a;
 }
 
-function approval_view(array $body, ?PDO $signatureSource = null): array
+function approval_view(array $body): array
 {
     $a = approval_by_token(is_string($body['token'] ?? null) ? $body['token'] : '');
     // Token is only accepted in a POST body, never in an access-log URL.
     $view = array_intersect_key($a, array_flip(['type','stage','resolution_snapshot','ticket_no','title','description','details','requester_name','requester_dept','ticket_created_at','asset_code','asset_model','approver_name','approver_company','approver_department','expires_at']));
-    $signature = employee_saved_signature((int)$a['employee_id'],$a['approver_email'],$signatureSource);
+    $signature = employee_saved_signature((int)$a['employee_id'],$a['approver_email']);
     if($a['type']==='purchase'&&purchase_stage($a['stage'])){
         $snapshot=json_decode($a['resolution_snapshot'],true);
         $view['approval_role']=purchase_stage_label($a['stage']);
@@ -190,10 +190,11 @@ function approval_view(array $body, ?PDO $signatureSource = null): array
     }
     if($a['stage']==='completion_md')$view['approval_role']=completion_stage_label('completion_md');
     if(email_manager_signoff($a,$a['stage']))$view['approval_role']=EMAIL_MANAGER_LABEL;
-    return [...$view,'saved_signature_data'=>$signature,'saved_signature_hash'=>$signature !== null ? hash('sha256',$signature) : null];
+    return [...$view,'saved_signature_data'=>$signature,'saved_signature_hash'=>$signature !== null ? hash('sha256',$signature) : null,
+        'can_save_signature'=>employee_signature_can_remember((int)$a['employee_id'],$a['approver_email'])];
 }
 
-function approval_decide(array $body, ?PDO $signatureSource = null): array
+function approval_decide(array $body): array
 {
     $in = new Input($body);
     $decision = $in->enum('decision', ['approved','rejected'], true, 'ผลการอนุมัติ');
@@ -202,7 +203,9 @@ function approval_decide(array $body, ?PDO $signatureSource = null): array
     $useSaved = $in->bool('use_saved_signature');
     $expectedHash = $useSaved ? $in->str('saved_signature_hash',64,true,'ลายเซ็นที่ตรวจสอบแล้ว') : null;
     $signature = $useSaved ? null : validate_signature($in);
+    $remember = !$useSaved && $in->bool('save_signature');
     $in->check();
+    $remembered = false;
     $token = is_string($body['token'] ?? null) ? $body['token'] : '';
     $a = approval_by_token($token);
     $pdo = db();
@@ -214,7 +217,7 @@ function approval_decide(array $body, ?PDO $signatureSource = null): array
         $s->execute([$a['id']]);
         $a = approval_by_token($token); // Recheck after acquiring locks; concurrent decisions cannot both succeed.
         if ($useSaved) {
-            $signature = employee_saved_signature((int)$a['employee_id'],$a['approver_email'],$signatureSource);
+            $signature = employee_saved_signature((int)$a['employee_id'],$a['approver_email']);
             if ($signature === null) fail('ไม่พบลายเซ็นเดิม กรุณาวาดลายเซ็นใหม่เพื่อยืนยัน',409);
             if (!hash_equals(hash('sha256',$signature),$expectedHash)) fail('ลายเซ็นต้นทางเปลี่ยนแล้ว กรุณาโหลดหน้าใหม่และตรวจสอบอีกครั้ง',409);
         }
@@ -230,9 +233,14 @@ function approval_decide(array $body, ?PDO $signatureSource = null): array
                     : (completion_stage($a['stage'])
                     ? completion_stage_label($a['stage']).($decision === 'approved' ? ' ลงนามรับรองผลการดำเนินการแล้ว' : ' ไม่รับรองผลการดำเนินการ กรุณาให้ IT ตรวจสอบและขอลายเซ็นใหม่')
                     : ticket_approval_role($a['type']).($decision === 'approved' ? 'ลงนามอนุมัติแล้ว' : 'ลงนามไม่อนุมัติ'))))]);
+        if ($remember && employee_signature_remember((int)$a['employee_id'],$a['approver_email'],$signature)) {
+            $remembered = true;
+            $pdo->prepare('INSERT INTO ticket_logs (ticket_id,note,is_public) VALUES (?,?,0)')
+                ->execute([$a['ticket_id'],'ผู้ลงนามเลือกบันทึกลายเซ็นที่วาดไว้ใช้ครั้งต่อไป (แทนลายเซ็นเดิมในข้อมูลพนักงาน IT Hub)']);
+        }
         if ($useSaved) {
             $pdo->prepare('INSERT INTO ticket_logs (ticket_id,note,is_public) VALUES (?,?,0)')
-                ->execute([$a['ticket_id'],'ผู้อนุมัติยืนยันใช้ลายเซ็นที่บันทึกไว้ใน E-Procurement']);
+                ->execute([$a['ticket_id'],'ผู้อนุมัติยืนยันใช้ลายเซ็นที่บันทึกไว้ในข้อมูลพนักงาน IT Hub (คัดลอกจาก E-Procurement หรือตั้งใน IT Hub)']);
         }
         archive_enqueue((int)$a['ticket_id']);
         $pdo->commit();
@@ -240,5 +248,5 @@ function approval_decide(array $body, ?PDO $signatureSource = null): array
         $pdo->rollBack();
         throw $e;
     }
-    return ['ok'=>true,'status'=>$decision];
+    return ['ok'=>true,'status'=>$decision,'signature_saved'=>$remembered];
 }

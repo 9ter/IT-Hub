@@ -2,47 +2,29 @@
 declare(strict_types=1);
 
 /*
- * บริษัทให้ผู้ใช้เลือกก่อนเข้า IT Hub — อ่านจาก E-Procurement (purchase_companies) แบบอ่านอย่างเดียว
- * ใช้การเชื่อมต่อ employee_source เดิม ไม่เขียนกลับต้นทาง
+ * บริษัทให้ผู้ใช้เลือกก่อนเข้า IT Hub และโลโก้หัวเอกสาร — เก็บในตาราง companies ของ IT Hub
+ * คัดลอกจากระบบจัดซื้อ (purchase_companies) ตอนกด “ดึงข้อมูล E-Procurement” เท่านั้น
+ * ระหว่างใช้งานไม่อ่านระบบจัดซื้อ จึงใช้ได้แม้ระบบจัดซื้อล่ม
  *
- * ตารางต้นทางมีบริษัททดสอบหลงอยู่ (ไม่มีโลโก้) จึงแสดงเฉพาะบริษัทที่เปิดใช้งานและมีโลโก้
+ * ต้นทางมีบริษัททดสอบหลงอยู่ (ไม่มีโลโก้) จึงแสดงเฉพาะบริษัทที่เปิดใช้งานและมีโลโก้
  * หรือกำหนดรายการรหัสเองใน config: 'public_company_codes' => ['ATS', 'ATSINNO']
  */
 
 const COMPANY_LOGO_MIMES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
-function company_source(): PDO
-{
-    static $pdo = null;
-    if ($pdo instanceof PDO) return $pdo;
-    $c = cfg('employee_source');
-    if (!$c || empty($c['name'])) fail('ยังไม่ได้ตั้งค่าการเชื่อมต่อระบบจัดซื้อ', 503);
-    try {
-        $pdo = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $c['host'], $c['port'], $c['name']), $c['user'], $c['pass'], [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_TIMEOUT => 3,
-        ]);
-    } catch (Throwable $e) {
-        error_log('[it-hub] company source: ' . $e->getMessage());
-        fail('เชื่อมต่อระบบจัดซื้อไม่สำเร็จ กรุณาลองใหม่', 503);
-    }
-    return $pdo;
-}
-
 /** @return array<int, array{id:int, code:string, name:string, name_en:?string, logo_version:?string}> */
-function public_companies(?PDO $source = null): array
+function public_companies(): array
 {
-    $source ??= company_source();
     $codes = cfg('public_company_codes');
-    $where = 'is_active = 1 AND deleted_at IS NULL';
+    $where = 'is_active = 1';
     $params = [];
     if (is_array($codes) && $codes) {
         $where .= ' AND code IN (' . implode(',', array_fill(0, count($codes), '?')) . ')';
         $params = array_values(array_map('strval', $codes));
     } else {
-        $where .= ' AND logo_data IS NOT NULL AND LENGTH(logo_data) > 0';
+        $where .= ' AND logo_hash IS NOT NULL';
     }
-    $s = $source->prepare("SELECT id, code, name, name_en, logo_mime, IF(logo_data IS NULL, NULL, SHA1(logo_data)) AS logo_hash
-        FROM purchase_companies WHERE $where ORDER BY id");
+    $s = db()->prepare("SELECT id, code, name, name_en, logo_mime, logo_hash FROM companies WHERE $where ORDER BY id");
     $s->execute($params);
     return array_map(fn(array $r) => [
         'id' => (int)$r['id'],
@@ -54,31 +36,71 @@ function public_companies(?PDO $source = null): array
     ], $s->fetchAll());
 }
 
-function public_company(int $id, ?PDO $source = null): ?array
+function public_company(int $id): ?array
 {
-    foreach (public_companies($source) as $c) if ($c['id'] === $id) return $c;
+    foreach (public_companies() as $c) if ($c['id'] === $id) return $c;
     return null;
 }
 
-/** ส่งโลโก้เฉพาะบริษัทที่อยู่ในรายการให้เลือก (ไม่เปิดโลโก้ของบริษัทอื่นในต้นทาง) */
+/** Logo bytes of a company stored in IT Hub. */
+function company_logo_bytes(int $id): ?array
+{
+    $s = db()->prepare('SELECT logo_data, logo_mime FROM companies WHERE id = ?');
+    $s->execute([$id]);
+    $row = $s->fetch();
+    return $row && $row['logo_data'] && in_array($row['logo_mime'], COMPANY_LOGO_MIMES, true) ? ['mime' => $row['logo_mime'], 'data' => $row['logo_data']] : null;
+}
+
+/** ส่งโลโก้เฉพาะบริษัทที่อยู่ในรายการให้เลือก */
 function company_logo_send(int $id): never
 {
     if (!public_company($id)) fail('ไม่พบบริษัท', 404);
-    $s = company_source()->prepare('SELECT logo_data, logo_mime FROM purchase_companies WHERE id = ?');
-    $s->execute([$id]);
-    $row = $s->fetch();
-    if (!$row || !$row['logo_data'] || !in_array($row['logo_mime'], COMPANY_LOGO_MIMES, true)) fail('ไม่มีโลโก้', 404);
-    header('Content-Type: ' . $row['logo_mime']);
-    header('Content-Length: ' . strlen($row['logo_data']));
+    $row = company_logo_bytes($id);
+    if (!$row) fail('ไม่มีโลโก้', 404);
+    header('Content-Type: ' . $row['mime']);
+    header('Content-Length: ' . strlen($row['data']));
     header('Cache-Control: public, max-age=86400');
     header("Content-Security-Policy: default-src 'none'");
-    echo $row['logo_data'];
+    echo $row['data'];
     exit;
+}
+
+/** Admin view of the stored companies (all, including hidden ones), without logo bytes. */
+function company_admin_list(): array
+{
+    $public = array_column(public_companies(), 'id');
+    return array_map(fn(array $r) => [
+        'id' => (int)$r['id'], 'code' => $r['code'], 'name' => $r['name'], 'name_en' => $r['name_en'],
+        'is_active' => (int)$r['is_active'], 'shown' => in_array((int)$r['id'], $public, true),
+        'logo_version' => $r['logo_hash'] && in_array($r['logo_mime'], COMPANY_LOGO_MIMES, true) ? substr((string)$r['logo_hash'], 0, 12) : null,
+        'synced_at' => $r['synced_at'],
+    ], db()->query('SELECT id, code, name, name_en, is_active, logo_mime, logo_hash, synced_at FROM companies ORDER BY is_active DESC, id')->fetchAll());
+}
+
+/** Upsert companies read from E-Procurement (called inside employee_sync's transaction). */
+function company_sync_rows(array $rows): void
+{
+    $db = db();
+    $db->exec('UPDATE companies SET is_active = 0');
+    $save = $db->prepare('INSERT INTO companies (id, code, name, name_en, is_active, logo_mime, logo_data, logo_hash, synced_at)
+        VALUES (?,?,?,?,?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE code=VALUES(code), name=VALUES(name), name_en=VALUES(name_en),
+        is_active=VALUES(is_active), logo_mime=VALUES(logo_mime), logo_data=VALUES(logo_data), logo_hash=VALUES(logo_hash), synced_at=NOW()');
+    foreach ($rows as $r) {
+        $logo = is_string($r['logo_data'] ?? null) && $r['logo_data'] !== '' && in_array($r['logo_mime'] ?? '', COMPANY_LOGO_MIMES, true) ? $r['logo_data'] : null;
+        $save->bindValue(1, (int)$r['id'], PDO::PARAM_INT);
+        $save->bindValue(2, mb_substr((string)$r['code'], 0, 50));
+        $save->bindValue(3, mb_substr((string)$r['name'], 0, 255));
+        $save->bindValue(4, ($r['name_en'] ?? '') !== '' ? mb_substr((string)$r['name_en'], 0, 255) : null);
+        $save->bindValue(5, (int)$r['is_active'], PDO::PARAM_INT);
+        $save->bindValue(6, $logo ? $r['logo_mime'] : null);
+        $save->bindValue(7, $logo, $logo ? PDO::PARAM_LOB : PDO::PARAM_NULL);
+        $save->bindValue(8, $logo ? sha1($logo) : null);
+        $save->execute();
+    }
 }
 
 /**
  * บริษัทที่ผู้แจ้งเลือกไว้ (ไม่บังคับ — แท็บเก่าไม่ส่งมา) เก็บชื่อ/รหัสเป็น snapshot ในรายละเอียดคำขอ
- * ถ้าระบบจัดซื้อเชื่อมต่อไม่ได้ขณะส่งคำขอ จะไม่ขวางการแจ้งงาน
  */
 function requester_company(Input $in): ?array
 {
@@ -88,12 +110,7 @@ function requester_company(Input $in): ?array
         $in->error('company_id', 'บริษัทไม่ถูกต้อง');
         return null;
     }
-    try {
-        $company = public_company((int)$raw);
-    } catch (Throwable $e) {
-        error_log('[it-hub] requester company lookup: ' . $e->getMessage());
-        return null;
-    }
+    $company = public_company((int)$raw);
     if (!$company) {
         $in->error('company_id', 'ไม่พบบริษัทที่เลือก กรุณาเลือกบริษัทใหม่');
         return null;
@@ -101,18 +118,16 @@ function requester_company(Input $in): ?array
     return ['id' => $company['id'], 'code' => $company['code'], 'name' => $company['name']];
 }
 
-/** สำหรับเครื่องสร้าง PDF ออฟไลน์ (archive): รายการบริษัท + โลโก้ base64 ถ้าต้นทางอ่านไม่ได้คืนค่าว่าง ฉบับพิมพ์จะใช้โลโก้สำรอง */
+/** สำหรับเครื่องสร้าง PDF ออฟไลน์ (archive): รายการบริษัท + โลโก้ base64 */
 function company_archive_bundle(): array
 {
     try {
         $list = public_companies();
         $logos = [];
-        $s = company_source()->prepare('SELECT logo_data, logo_mime FROM purchase_companies WHERE id = ?');
         foreach ($list as $c) {
             if (!$c['logo_version']) continue;
-            $s->execute([$c['id']]);
-            $row = $s->fetch();
-            if ($row && $row['logo_data']) $logos[(string)$c['id']] = ['mime' => $row['logo_mime'], 'data' => base64_encode($row['logo_data'])];
+            $row = company_logo_bytes($c['id']);
+            if ($row) $logos[(string)$c['id']] = ['mime' => $row['mime'], 'data' => base64_encode($row['data'])];
         }
         return ['companies' => $list, 'logos' => (object)$logos];
     } catch (Throwable $e) {

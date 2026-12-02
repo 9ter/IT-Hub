@@ -31,6 +31,6 @@ export function emailPrintDocument(ticket:Ticket):ITDocument {
   return {
     id:ticket.id,document_no:ticket.ticket_no,form_code:'FM-IT-009',title:'แบบฟอร์มขอใช้ E-mail บริษัท',document_date:ticket.created_at.slice(0,10),company:EMAIL_COMPANY_LETTERHEAD[text('company')||'']??ticketCompany(d)?.name??DEFAULT_COMPANY_NAME,
     status:ticket.status==='done'?'approved':'draft',version:1,source_note:null,updated_at:ticket.updated_at,logs:[],signatures,
-    data:{fields:{name_th:text('name_th'),name_en:text('name_en'),position:text('position'),department:ticket.requester_dept,email_company:text('company'),desired_email:email?emailAddress(email):null,purpose:ticket.description,assigned_email:null,result:ticket.resolution},rows:[],signers:{}},
+    data:{fields:{name_th:text('name_th'),name_en:text('name_en'),position:text('position'),department:ticket.requester_dept,email_company:text('company'),desired_email:email?emailAddress(email):null,purpose:ticket.description,assigned_email:ticket.email_result?.assigned_email||null,email_created:ticket.email_result?.created?'yes':'no',result_images:ticket.email_result?.images||[],result:ticket.resolution},rows:[],signers:{}},
   }
 }

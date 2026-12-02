@@ -150,6 +150,11 @@ $r->post('/admin/tickets/{id}/receipt-signature', fn(int $id) => receipt_ticket_
 $r->post('/admin/tickets/{id}/manager-approval', fn(int $id) => email_manager_request($id,request_body(),require_admin()));
 $r->post('/admin/tickets/{id}/purchase-signature', fn(int $id) => purchase_signature_request($id,request_body(),require_admin()));
 $r->get('/admin/employees', function () { require_admin(); return employee_list(); });
+$r->get('/admin/employees/signatures', function () { require_admin(); return employee_signature_map(); });
+$r->put('/admin/employees/{id}/signature', function (int $id) { require_admin(); return employee_signature_update($id, 'set', request_body()); });
+$r->delete('/admin/employees/{id}/signature', function (int $id) { require_admin(); return employee_signature_update($id, 'remove'); });
+$r->post('/admin/employees/{id}/signature/reset', function (int $id) { require_admin(); return employee_signature_update($id, 'reset'); });
+$r->get('/admin/companies', function () { require_admin(); return company_admin_list(); });
 $r->post('/admin/employees/sync', function () { require_admin(); return employee_sync(); });
 $r->post('/admin/employees', function () { require_admin(); return employee_save(null, request_body()); });
 $r->put('/admin/employees/{id}', function (int $id) { require_admin(); return employee_save($id, request_body()); });

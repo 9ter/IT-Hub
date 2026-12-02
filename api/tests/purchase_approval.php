@@ -55,14 +55,13 @@ try{
     $public=ticket_public($created['ticket_no']);verify($public['approval_status']==='pending'&&!isset($public['requester_signature'],$public['approval'],$public['print_form']),'Public tracking hides signature/contact/print data');
     verify(!isset(ticket_list([])['data'][0]['requester_signature']),'Lists omit signature');
     foreach(['accepted','in_progress','done'] as $status)rejects(fn()=>update_ticket($id,['status'=>$status],$actor),422);
-    // The existing E-Procurement confirmation path also applies to purchase approvals.
-    $pdo->exec('CREATE TEMPORARY TABLE purchase_users(id INT,email VARCHAR(150),signature_data MEDIUMTEXT,is_active INT,deleted_at DATETIME NULL)');$pdo->exec('CREATE TEMPORARY TABLE purchase_user_companies(user_id INT,company_id INT)');$pdo->exec('CREATE TEMPORARY TABLE purchase_companies(id INT,is_active INT,deleted_at DATETIME NULL)');
-    $pdo->exec('INSERT INTO purchase_companies VALUES(10,1,NULL)');$pdo->exec('INSERT INTO purchase_user_companies VALUES(100,10)');$pdo->prepare('INSERT INTO purchase_users VALUES(100,\'head@example.com\',?,1,NULL)')->execute([$png]);$pdo->prepare('UPDATE employees SET source_user_id=100,source_company_id=10 WHERE id=?')->execute([$head]);
-    $view=approval_view(['token'=>$token],$pdo);verify($view['saved_signature_data']===$png,'Assigned approver sees verified source signature');
+    // The stored-signature confirmation path also applies to purchase approvals.
+    $pdo->prepare("UPDATE employees SET signature_data=?,signature_source='epro' WHERE id=?")->execute([$png,$head]);
+    $view=approval_view(['token'=>$token]);verify($view['saved_signature_data']===$png,'Assigned approver sees verified source signature');
     $decision=['token'=>$token,'decision'=>'approved','consent'=>true,'use_saved_signature'=>true,'saved_signature_hash'=>$view['saved_signature_hash']];
-    rejects(fn()=>approval_decide([...$decision,'consent'=>false],$pdo),422);rejects(fn()=>approval_decide([...$decision,'saved_signature_hash'=>str_repeat('0',64)],$pdo),409);
-    approval_decide($decision,$pdo);$t=ticket_admin($id);verify($t['approval']['status']==='approved'&&$t['approval']['signature_data']===$png,'Approval signature stored only on explicit confirmation');
-    rejects(fn()=>approval_decide($decision,$pdo),409);
+    rejects(fn()=>approval_decide([...$decision,'consent'=>false]),422);rejects(fn()=>approval_decide([...$decision,'saved_signature_hash'=>str_repeat('0',64)]),409);
+    approval_decide($decision);$t=ticket_admin($id);verify($t['approval']['status']==='approved'&&$t['approval']['signature_data']===$png,'Approval signature stored only on explicit confirmation');
+    rejects(fn()=>approval_decide($decision),409);
     $t=update_ticket($id,['status'=>'in_progress'],$actor);verify($t['status']==='in_progress','IT may start after approval');
     $t=update_ticket($id,['status'=>'done','resolution'=>'Fixture completed purchase'],$actor);verify($t['status']==='done'&&!$t['completion_required'],'No additional completion gate added to purchase');
     verify($t['it_signature']['signature_data']===$png,'Existing IT snapshot available for receiver print slot');

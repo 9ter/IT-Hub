@@ -91,6 +91,11 @@ function stepIndex(status: TicketStatus) {
           </li>
         </ol>
 
+        <div v-if="ticket.email_result" class="mt-5 rounded-xl bg-emerald-50 dark:bg-emerald-900/40 p-4 text-sm space-y-3">
+          <p class="font-semibold">ผลการขอ E-mail</p><p v-if="ticket.email_result.created">ดำเนินการสร้าง E-mail เรียบร้อยแล้ว</p>
+          <p v-if="ticket.email_result.assigned_email">E-mail ที่ได้รับ: {{ticket.email_result.assigned_email}}</p>
+          <a v-for="(src,i) in ticket.email_result.images" :key="i" :href="src" :download="`result-${i+1}.jpg`" class="block"><img :src="src" :alt="`รูปผลการดำเนินงาน ${i+1}`" class="max-h-96 max-w-full rounded" /><span class="text-xs">ดาวน์โหลดรูป {{i+1}}</span></a>
+        </div>
         <div v-if="ticket.resolution" class="mt-5 rounded-xl bg-emerald-50 dark:bg-emerald-900/40 p-4 text-sm">
           <p class="font-semibold text-emerald-900 dark:text-emerald-300">ผลการดำเนินการ</p>
           <p class="mt-1 whitespace-pre-line text-emerald-900 dark:text-emerald-300">{{ ticket.resolution }}</p>

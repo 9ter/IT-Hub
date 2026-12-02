@@ -53,10 +53,14 @@ function employee_save(?int $id, array $body): array
         $in->error('email', 'E-mail ไม่ถูกต้อง');
     }
     if ($approve && !$email) $in->error('email', 'ผู้อนุมัติต้องมี E-mail');
+    // Optional signature drawn/uploaded in the same form; stored in IT Hub as a manual signature.
+    $signature = ($in->value('signature_data') ?? '') !== '' ? validate_signature($in) : null;
     $in->check();
+    $setSignature = fn(array $ids) => $signature === null ? null : db()->prepare("UPDATE employees SET signature_data=?, signature_source='manual', signature_updated_at=NOW() WHERE id IN (" . implode(',', array_fill(0, count($ids), '?')) . ')')->execute([$signature, ...$ids]);
     $values = [$name, $email, $phone, $company, $department, $position, $active, $approve];
     if ($id === null) {
         db()->prepare('INSERT INTO employees (full_name,email,phone,company,department,position,is_active,can_approve) VALUES (?,?,?,?,?,?,?,?)')->execute($values);
+        $setSignature([(int)db()->lastInsertId()]);
     } else {
         $db = db();
         $db->beginTransaction();
@@ -80,6 +84,7 @@ function employee_save(?int $id, array $body): array
                 if ($multiple) $memberValues[3] = $row['company'];
                 $save->execute([...$memberValues, $row['id']]);
             }
+            $setSignature($ids);
             $db->commit();
         } catch (Throwable $e) {
             $db->rollBack();
@@ -89,15 +94,22 @@ function employee_save(?int $id, array $body): array
     return employee_list();
 }
 
-function employee_sync(): array
+/**
+ * Copy everything IT Hub uses from E-Procurement into IT Hub (read-only on the source):
+ * employee memberships, their saved signatures, and companies with logos.
+ * IT Hub then works from its own tables; this is the only place that reads E-Procurement data.
+ * A $source PDO is accepted for tests.
+ */
+function employee_sync(?PDO $source = null): array
 {
-    $source = cfg('employee_source');
-    if (!$source) fail('ยังไม่ได้ตั้งค่าการเชื่อมต่อ E-Procurement', 503);
+    if ($source === null) {
+        if (!cfg('employee_source')) fail('ยังไม่ได้ตั้งค่าการเชื่อมต่อ E-Procurement', 503);
+        try { $source = epro_pdo(); } catch (Throwable $e) { fail('เชื่อมต่อ E-Procurement ไม่สำเร็จ ข้อมูลใน IT Hub ยังใช้งานได้ตามเดิม', 503); }
+    }
     try {
-        $pdo = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $source['host'], $source['port'], $source['name']), $source['user'], $source['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
         // Read only. Preserve a separate row for each company membership.
-        $rows = $pdo->query("SELECT u.id source_user_id, c.id source_company_id, u.full_name, u.email, u.phone,
-            c.name company, d.name department, p.name position,
+        $rows = $source->query("SELECT u.id source_user_id, c.id source_company_id, u.full_name, u.email, u.phone,
+            c.name company, d.name department, p.name position, u.signature_data,
             (u.is_active=1 AND u.deleted_at IS NULL AND c.is_active=1 AND c.deleted_at IS NULL) is_active,
             (EXISTS(SELECT 1 FROM purchase_departments md WHERE md.company_id=c.id AND md.manager_user_id=u.id AND md.is_active=1 AND md.deleted_at IS NULL)
              OR EXISTS(SELECT 1 FROM purchase_approval_workflow_steps ws JOIN purchase_approval_workflows w ON w.id=ws.workflow_id
@@ -105,11 +117,18 @@ function employee_sync(): array
             FROM purchase_users u JOIN purchase_user_companies uc ON uc.user_id=u.id
             JOIN purchase_companies c ON c.id=uc.company_id
             LEFT JOIN purchase_departments d ON d.id=uc.department_id AND d.company_id=c.id AND d.is_active=1 AND d.deleted_at IS NULL
-            LEFT JOIN purchase_department_positions p ON p.id=uc.position_id AND p.company_id=c.id AND p.is_active=1 AND p.deleted_at IS NULL")->fetchAll();
+            LEFT JOIN purchase_department_positions p ON p.id=uc.position_id AND p.company_id=c.id AND p.is_active=1 AND p.deleted_at IS NULL")->fetchAll(PDO::FETCH_ASSOC);
+        $companies = $source->query('SELECT id, code, name, name_en, logo_mime, logo_data,
+            (is_active=1 AND deleted_at IS NULL) is_active FROM purchase_companies')->fetchAll(PDO::FETCH_ASSOC);
     } catch (Throwable $e) {
-        fail('อ่านข้อมูล E-Procurement ไม่สำเร็จ กรุณาตรวจการเชื่อมต่อ', 503);
+        fail('อ่านข้อมูล E-Procurement ไม่สำเร็จ ข้อมูลใน IT Hub ยังใช้งานได้ตามเดิม', 503);
     }
     if (!$rows) fail('ต้นทางไม่มีข้อมูลพนักงาน จึงยังไม่เปลี่ยนข้อมูลใน IT Hub', 422);
+    $signatures = [];  // validated once per source user
+    foreach ($rows as $row) {
+        $uid = (string)$row['source_user_id'];
+        if (!array_key_exists($uid, $signatures)) $signatures[$uid] = is_string($row['signature_data']) ? signature_png_or_null($row['signature_data']) : null;
+    }
     $db = db();
     $db->beginTransaction();
     try {
@@ -118,16 +137,24 @@ function employee_sync(): array
         $save = $db->prepare('INSERT INTO employees (source_user_id,source_company_id,full_name,email,phone,company,department,position,is_active,can_approve,synced_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE full_name=VALUES(full_name),email=VALUES(email),phone=VALUES(phone),company=VALUES(company),
             department=VALUES(department),position=VALUES(position),is_active=VALUES(is_active),synced_at=NOW()');
+        // Signatures set or removed in IT Hub (signature_source='manual') are kept.
+        $sig = $db->prepare("UPDATE employees SET signature_updated_at=IF(signature_data <=> ?, signature_updated_at, NOW()),
+            signature_data=?, signature_source=IF(? IS NULL, NULL, 'epro')
+            WHERE source_user_id=? AND source_company_id=? AND (signature_source IS NULL OR signature_source='epro')");
         foreach ($rows as $row) {
             $validEmail = filter_var($row['email'], FILTER_VALIDATE_EMAIL) ? $row['email'] : null;
             $save->execute([$row['source_user_id'], $row['source_company_id'], mb_substr($row['full_name'],0,150), $validEmail,
                 $row['phone'], $row['company'], $row['department'], $row['position'], (int)$row['is_active'], $validEmail ? (int)$row['can_approve'] : 0]);
+            $png = $signatures[(string)$row['source_user_id']];
+            $sig->execute([$png, $png, $png, $row['source_user_id'], $row['source_company_id']]);
         }
+        company_sync_rows($companies);
         $db->commit();
     } catch (Throwable $e) {
         $db->rollBack();
         throw $e;
     }
     $employees = employee_list();
-    return ['count' => count($employees), 'membership_count' => count($rows), 'employees' => $employees];
+    return ['count' => count($employees), 'membership_count' => count($rows), 'signature_count' => count(array_filter($signatures)),
+        'company_count' => count($companies), 'employees' => $employees];
 }

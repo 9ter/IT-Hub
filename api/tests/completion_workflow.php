@@ -199,6 +199,35 @@ try {
     $pdo->prepare("INSERT INTO tickets (id,ticket_no,type,title,description,details,requester_name,requester_dept,status) VALUES (?,?,'email','legacy','legacy','{}','Legacy','Dept','accepted')")->execute([$legacyId,'EM-LEGACY-1']);
     $l=ticket_admin($legacyId);verify(!$l['completion_required'],'Legacy email ticket without approval has no closing gate');
     update_ticket($legacyId,['status'=>'done','resolution'=>'Legacy done'],$admin);verify(ticket_admin($legacyId)['status']==='done','Legacy email ticket still closes as before');
+    // FM-IT-009 result fields/images belong to the signed revision and publish only on close.
+    $result=['created'=>true,'assigned_email'=>'fixture.result@example.com','images'=>[$signature]];
+    rejects(fn()=>email_result_parse([...$result,'assigned_email'=>'invalid']),422);
+    rejects(fn()=>email_result_parse([...$result,'images'=>array_fill(0,5,$signature)]),422);
+    rejects(fn()=>email_result_parse([...$result,'images'=>['data:image/svg+xml;base64,PHN2Zy8+']]),422);
+    rejects(fn()=>email_result_parse([...$result,'images'=>['data:image/png;base64,bm90IGFuIGltYWdl']]),422);
+    rejects(fn()=>email_result_parse([...$result,'created'=>'true']),422);
+    rejects(fn()=>update_ticket($emailId,['email_result'=>$result],$admin),422);
+    update_ticket($emailId,['status'=>'in_progress'],$admin);
+    $e=update_ticket($emailId,['email_result'=>$result,'resolution'=>'Email result with image'],$admin);
+    verify($e['email_result']===$result,'Admin result retains address, checkbox and image');
+    verify(!isset(ticket_public($e['ticket_no'])['email_result']) && !isset(ticket_public($e['ticket_no'])['details']),'Public tracker hides draft images and all request details');
+    $revision=(int)$e['completion_revision'];
+    $e=update_ticket($emailId,['email_result'=>$result],$admin);
+    verify((int)$e['completion_revision']===$revision,'Unchanged result does not invalidate signatures');
+    $e=completion_request($emailId,['approver_id'=>$directorId,'resolution'=>$e['resolution'],'email_result'=>$result],$admin);
+    $resultToken=mail_for('director@example.com')['token'];
+    verify(json_decode(approval_view(['token'=>$resultToken])['details'],true)['email_result']===$result,'Signer can inspect address and images');
+    $changed=[...$result,'assigned_email'=>'fixture.changed@example.com'];
+    $e=update_ticket($emailId,['email_result'=>$changed],$admin);
+    verify((int)$e['completion_revision']===$revision+1 && !$e['completion_approval_current'],'Changing address invalidates result approval');
+    rejects(fn()=>approval_decide([...$decision,'token'=>$resultToken]),409);
+    $e=completion_request($emailId,['approver_id'=>$directorId,'resolution'=>$e['resolution'],'email_result'=>$result],$admin);
+    verify((int)$e['completion_revision']===$revision+2,'Save-and-request updates result and revision atomically');
+    approval_decide([...$decision,'token'=>mail_for('director@example.com')['token']]);
+    $e=update_ticket($emailId,['status'=>'done','email_result'=>$result],$admin);
+    verify(ticket_public($e['ticket_no'])['email_result']===$result,'Closed result publishes address and image to tracker');
+    rejects(fn()=>update_ticket($emailId,['email_result'=>[...$result,'images'=>[]]],$admin),422);
+    verify(ticket_admin($emailId)['email_result']===$result,'Rejected closed-result image edit rolls back');
     // FM-IT-003: requester signs on submit; ผอ./ผจก. sign-off is optional and may finish after closing.
     $GLOBALS['ithub_config']['smtp']['enabled']=true;
     $repairBody=['type'=>'repair','requester_name'=>'Fixture Requester','requester_dept'=>'Fixture Department','description'=>'Fixture repair','equipment'=>'Fixture device'];
