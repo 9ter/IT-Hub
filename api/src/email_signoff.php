@@ -26,7 +26,7 @@ function email_manager_request(int $id, array $body, array $admin): array
         $latest = approval_for_ticket($id,EMAIL_MANAGER_STAGE);
         if (($latest['status'] ?? '') === 'approved') fail('ผู้จัดการฝ่ายลงนามแล้ว',409);
         $resend = ($latest['status'] ?? '') === 'pending';
-        if ($resend && $latest['expires_at'] && strtotime($latest['expires_at'])-7*86400 > time()-60) fail('กรุณารอ 1 นาทีก่อนส่งอีกครั้ง',429);
+        if ($resend) check_signature_resend($latest['expires_at']);
         if (!$resend) {
             $pdo->prepare('INSERT INTO ticket_approvals (ticket_id,stage,attempt,employee_id,approver_name,approver_email,approver_department,approver_company) VALUES (?,?,?,?,?,?,?,?)')
                 ->execute([$id,EMAIL_MANAGER_STAGE,($latest['attempt'] ?? 0)+1,$employee['id'],$employee['full_name'],$employee['email'],$employee['department'],$employee['company']]);

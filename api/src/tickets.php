@@ -90,7 +90,7 @@ function create_ticket(array $body, ?array $photo): array
     if ($company = requester_company($in)) $details['requester_company'] = $company;
     $in->check();
 
-    $photoPath = ($photo && ($photo['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) ? store_upload($photo) : null;
+    $photoPath = ($photo && ($photo['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) ? store_upload($photo, $type === 'service') : null;
 
     $priority = ($type === 'purchase' && $details['urgent']) ? 'high' : 'normal';
     $location = $row['location'] ?? $asset['location'] ?? null;
@@ -211,7 +211,8 @@ function ticket_admin(int $id): array
     }
     $ticket['details'] = json_decode((string)$ticket['details'], true) ?: [];
     if ($ticket['type']==='email') $ticket['email_result']=email_result($ticket);
-    $ticket['has_photo'] = $ticket['photo_path'] !== null;
+    $ticket['has_pdf'] = str_ends_with($ticket['photo_path'] ?? '', '.pdf');
+    $ticket['has_photo'] = $ticket['photo_path'] !== null && !$ticket['has_pdf'];
     unset($ticket['photo_path']);
     $ticket['logs'] = ticket_logs($id, false);
     $ticket['nas_archive']=archive_status($id);

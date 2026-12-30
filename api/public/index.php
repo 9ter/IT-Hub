@@ -135,6 +135,7 @@ $r->get('/admin/signature-notices', fn() => signature_notices((int)require_admin
 $r->post('/admin/tickets/{id}/signatures/read', fn(int $id) => signature_notices_mark_read($id, require_admin()));
 $r->post('/admin/tickets/{id}/restore', fn(int $id) => ticket_restore($id, require_admin()));
 $r->post('/admin/tickets/{id}/request-edit', fn(int $id) => request_edit_admin($id,request_body(),require_admin()));
+$r->post('/admin/tickets/{id}/company', fn(int $id) => ticket_company_update($id,request_body(),require_admin()));
 $r->post('/admin/tickets/{id}/return-to-requester', fn(int $id) => request_edit_return($id,request_body(),require_admin()));
 $r->post('/admin/tickets/{id}/approval/resend', function (int $id) {
     require_admin();
@@ -157,6 +158,10 @@ $r->post('/admin/employees/{id}/signature/reset', function (int $id) { require_a
 $r->get('/admin/companies', function () { require_admin(); return company_admin_list(); });
 $r->post('/admin/employees/sync', function () { require_admin(); return employee_sync(); });
 $r->post('/admin/employees', function () { require_admin(); return employee_save(null, request_body()); });
+$r->delete('/admin/employees/{id}', function (int $id) {
+    $admin = require_admin();
+    return employee_delete($id, request_body(), (int)$admin['id']);
+});
 $r->put('/admin/employees/{id}', function (int $id) { require_admin(); return employee_save($id, request_body()); });
 $r->get('/admin/tickets/{id}', function (int $id) {
     require_admin();

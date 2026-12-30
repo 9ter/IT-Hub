@@ -9,6 +9,8 @@ MEMORY.md
 Inventory.xlsx
 FM-IT-001 ใบทะบียนคอมพิวเตอร์และสารสนเทศ.xlsx
 
+storage/sessions/
+
 # Uploads
 storage/uploads/*
 !storage/uploads/.gitkeep

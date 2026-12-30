@@ -217,6 +217,7 @@ export interface Ticket extends TicketRow {
   fix_method: 'internal' | 'outsource' | null
   outsource_vendor: string | null
   has_photo: boolean
+  has_pdf?: boolean
   started_at: string | null
   updated_at: string
   logs: TicketLog[]

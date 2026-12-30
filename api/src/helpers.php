@@ -1,6 +1,21 @@
 <?php
 declare(strict_types=1);
 
+function mail_resend_limited(int $attemptedAt): bool
+{
+    // Use the same clock as NOW() on writes. A clock rollback can leave a future attempt.
+    $age = (int)db()->query('SELECT UNIX_TIMESTAMP()')->fetchColumn() - $attemptedAt;
+    return $age >= 0 && $age < 60;
+}
+
+function check_signature_resend(?string $expiresAt): void
+{
+    // Each attempt sets a seven-day expiry, including failed deliveries.
+    if ($expiresAt && mail_resend_limited(strtotime($expiresAt) - 7 * 86400)) {
+        fail('กรุณารอ 1 นาทีก่อนส่งอีกครั้ง', 429);
+    }
+}
+
 final class HttpError extends RuntimeException
 {
     public function __construct(string $message, public readonly int $status = 400, public readonly array $errors = [])
@@ -74,28 +89,35 @@ function paginate(string $sql, array $params, int $page, int $perPage): array
     return ['data' => $stmt->fetchAll(), 'total' => $total, 'page' => $page, 'per_page' => $perPage];
 }
 
-/** เก็บรูปที่อัปโหลด คืนค่า path ภายใต้ upload_dir */
-function store_upload(array $file): string
+/** เก็บไฟล์แนบ คืนค่า path ภายใต้ upload_dir */
+function store_upload(array $file, bool $allowPdf = false): string
 {
     if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-        fail('อัปโหลดรูปไม่สำเร็จ');
+        fail('อัปโหลดไฟล์ไม่สำเร็จ');
     }
     if ($file['size'] > cfg('upload_max_mb', 8) * 1024 * 1024) {
-        fail('รูปมีขนาดใหญ่เกิน ' . cfg('upload_max_mb', 8) . ' MB');
+        fail('ไฟล์มีขนาดใหญ่เกิน ' . cfg('upload_max_mb', 8) . ' MB');
     }
     $mime = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
     $ext = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'][$mime] ?? null;
-    if ($ext === null || @getimagesize($file['tmp_name']) === false) {
-        fail('รองรับเฉพาะรูป JPG, PNG, WEBP');
+    if ($allowPdf && $mime === 'application/pdf') {
+        $header = file_get_contents($file['tmp_name'], false, null, 0, 8);
+        $tail = file_get_contents($file['tmp_name'], false, null, max(0, $file['size'] - 2048));
+        if (!preg_match('/^%PDF-[12]\.\d/', $header) || !preg_match('/startxref\s+\d+\s+%%EOF\s*$/D', $tail)) {
+            fail('ไฟล์ PDF ไม่สมบูรณ์ กรุณาเลือกไฟล์ใหม่', 422);
+        }
+        $ext = 'pdf';
+    } elseif ($ext === null || @getimagesize($file['tmp_name']) === false) {
+        fail($allowPdf ? 'รองรับเฉพาะ JPG, PNG, WebP หรือ PDF' : 'รองรับเฉพาะรูป JPG, PNG, WebP', 422);
     }
 
     $relative = date('Y/m/') . bin2hex(random_bytes(16)) . '.' . $ext;
     $target = cfg('upload_dir') . '/' . $relative;
     if (!is_dir(dirname($target)) && !mkdir(dirname($target), 0775, true)) {
-        fail('ไม่สามารถบันทึกรูปได้', 500);
+        fail('ไม่สามารถบันทึกไฟล์ได้', 500);
     }
     if (!move_uploaded_file($file['tmp_name'], $target)) {
-        fail('ไม่สามารถบันทึกรูปได้', 500);
+        fail('ไม่สามารถบันทึกไฟล์ได้', 500);
     }
     return $relative;
 }
@@ -109,7 +131,12 @@ function send_upload(string $relative): never
     }
     header('Content-Type: ' . (new finfo(FILEINFO_MIME_TYPE))->file($path));
     header('Content-Length: ' . filesize($path));
-    header('Cache-Control: private, max-age=86400');
+    if (str_ends_with($path, '.pdf')) {
+        header('Content-Disposition: attachment; filename="attachment.pdf"');
+        header('Cache-Control: private, no-store');
+    } else {
+        header('Cache-Control: private, max-age=86400');
+    }
     header('X-Content-Type-Options: nosniff');
     readfile($path);
     exit;

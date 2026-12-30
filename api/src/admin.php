@@ -180,39 +180,63 @@ function ticket_restore(int $id, array $admin): array
 
 function admin_list(): array
 {
-    return db()->query('SELECT id, username, display_name, is_active, last_login_at, created_at, signature_data, signature_updated_at FROM admins ORDER BY display_name')->fetchAll();
+    return db()->query('SELECT id, username, display_name, is_active, last_login_at, created_at, signature_data, signature_updated_at FROM admins ORDER BY display_name, id')->fetchAll();
 }
 
 function admin_save(?int $id, array $body, array $me): array
 {
     $in = new Input($body);
     $displayName = $in->str('display_name', 100, true, 'ชื่อที่แสดง');
-    $isActive = $in->bool('is_active', true);
+    $isActive = filter_var($body['is_active'] ?? true, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE);
+    if ($isActive === null) {
+        $in->error('is_active', 'กรุณาระบุสถานะบัญชีให้ถูกต้อง');
+    }
 
+    $actorId = (int)$me['id'];
     if ($id === null) {
         $username = $in->str('username', 50, true, 'ชื่อผู้ใช้');
         if ($username !== null && !preg_match('/^[a-zA-Z0-9._-]{3,50}$/', $username)) {
             $in->error('username', 'ชื่อผู้ใช้ใช้ได้เฉพาะ a-z, 0-9, . _ - (3 ตัวขึ้นไป)');
         }
         $password = validate_password($in, 'password');
-        $dup = db()->prepare('SELECT COUNT(*) FROM admins WHERE username = ?');
-        $dup->execute([$username]);
-        if ($dup->fetchColumn()) {
-            $in->error('username', 'ชื่อผู้ใช้นี้มีอยู่แล้ว');
-        }
-        $in->check();
-        db()->prepare('INSERT INTO admins (username, password_hash, display_name, is_active) VALUES (?, ?, ?, ?)')
-            ->execute([$username, password_hash($password, PASSWORD_DEFAULT), $displayName, (int)$isActive]);
     } else {
         $password = validate_password($in, 'password', false);
-        if ($id === $me['id'] && !$isActive) {
+        if ($id === $actorId && $isActive === false) {
             $in->error('is_active', 'ปิดการใช้งานบัญชีตัวเองไม่ได้');
         }
-        $in->check();
-        db()->prepare('UPDATE admins SET display_name = ?, is_active = ? WHERE id = ?')->execute([$displayName, (int)$isActive, $id]);
-        if ($password !== null) {
-            db()->prepare('UPDATE admins SET password_hash = ? WHERE id = ?')->execute([password_hash($password, PASSWORD_DEFAULT), $id]);
+    }
+    $in->check();
+    $hash = $password === null ? null : password_hash($password, PASSWORD_DEFAULT);
+
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        // Lock both accounts so two admins cannot simultaneously disable one another.
+        $rows = $pdo->prepare('SELECT id, is_active FROM admins WHERE id IN (?, ?) ORDER BY id FOR UPDATE');
+        $rows->execute([$actorId, $id ?? $actorId]);
+        $activeById = $rows->fetchAll(PDO::FETCH_KEY_PAIR);
+        if (empty($activeById[$actorId])) {
+            fail('กรุณาเข้าสู่ระบบ', 401);
         }
+        if ($id === null) {
+            $pdo->prepare('INSERT INTO admins (username, password_hash, display_name, is_active) VALUES (?, ?, ?, ?)')
+                ->execute([$username, $hash, $displayName, (int)$isActive]);
+        } else {
+            if (!array_key_exists($id, $activeById)) {
+                fail('ไม่พบบัญชีผู้ดูแลระบบ', 404);
+            }
+            $pdo->prepare('UPDATE admins SET display_name = ?, is_active = ?, password_hash = COALESCE(?, password_hash) WHERE id = ?')
+                ->execute([$displayName, (int)$isActive, $hash, $id]);
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if ($id === null && $e instanceof PDOException && (int)($e->errorInfo[1] ?? 0) === 1062) {
+            fail('ชื่อผู้ใช้นี้มีอยู่แล้ว', 422, ['username' => 'ชื่อผู้ใช้นี้มีอยู่แล้ว']);
+        }
+        throw $e;
     }
     return admin_list();
 }

@@ -91,7 +91,7 @@ function approval_send(int $ticketId, bool $resend = false, ?int $employeeId = n
         if ($completionStage && (!completion_matches($a,$ticket) || (!$repairSignoff && (approval_for_ticket($ticketId)['status'] ?? '') !== 'approved'))) {
             fail('ผลการดำเนินการเปลี่ยนแล้ว กรุณาส่งขอลายเซ็น '.completion_stage_label($stage).' ใหม่',409);
         }
-        if ($resend && $a['expires_at'] && strtotime($a['expires_at']) - 7*86400 > time()-60) fail('กรุณารอ 1 นาทีก่อนส่งอีกครั้ง', 429);
+        if ($resend) check_signature_resend($a['expires_at']);
         if ($employeeId !== null) {
             $in = new Input(['approver_id' => $employeeId]);
             $employee = approval_employee($in);

@@ -232,7 +232,7 @@ function document_send_pending(int $id,bool $resend=false): void
         $s=$pdo->prepare("SELECT * FROM it_document_signatures WHERE document_id=? AND phase=? AND status='pending' ORDER BY sequence_no LIMIT 1 FOR UPDATE");$s->execute([$id,$phase]);$a=$s->fetch();
         if (!$a || $a['admin_id']) {$pdo->commit();return;}
         if (!$resend && $a['token_hash']) {$pdo->commit();return;}
-        if ($a['expires_at'] && strtotime($a['expires_at'])-7*86400>time()-60) fail('กรุณารอ 1 นาทีก่อนส่งอีกครั้ง',429);
+        check_signature_resend($a['expires_at']);
         try {document_check_identity($a,$d);} catch (HttpError $e) {
             $pdo->prepare("UPDATE it_document_signatures SET mail_status='failed',mail_error=?,token_hash=NULL WHERE id=?")->execute(['ผู้รับไม่พร้อมใช้งานหรืออีเมลเปลี่ยน กรุณาสร้างฉบับใหม่หลังตรวจรายชื่อ',$a['id']]);
             document_log($id,'ระงับการส่งลิงก์ เนื่องจากข้อมูลผู้ลงนามไม่พร้อมใช้งาน');$pdo->commit();return;

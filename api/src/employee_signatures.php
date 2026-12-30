@@ -35,7 +35,7 @@ function employee_saved_signature(int $employeeId, string $email, bool $requireA
 function employee_signature_map(): array
 {
     $signatures = $sources = [];
-    foreach (db()->query('SELECT id, signature_data, signature_source FROM employees WHERE signature_data IS NOT NULL OR signature_source IS NOT NULL') as $r) {
+    foreach (db()->query('SELECT id, signature_data, signature_source FROM employees WHERE deleted_at IS NULL AND (signature_data IS NOT NULL OR signature_source IS NOT NULL)') as $r) {
         if ($r['signature_data']) $signatures[(int)$r['id']] = $r['signature_data'];
         if ($r['signature_source']) $sources[(int)$r['id']] = $r['signature_source'];
     }
@@ -57,7 +57,7 @@ function employee_signature_update(int $id, string $action, array $body = [], ?P
     $db = db();
     $db->beginTransaction();
     try {
-        $rows = $db->query('SELECT * FROM employees ORDER BY source_company_id, id FOR UPDATE')->fetchAll();
+        $rows = $db->query('SELECT * FROM employees WHERE deleted_at IS NULL ORDER BY source_company_id, id FOR UPDATE')->fetchAll();
         $ids = null;
         foreach (employee_group_rows($rows) as $group) if (in_array($id, $group['member_ids'], true)) $ids = $group['member_ids'];
         if ($ids === null) fail('ไม่พบพนักงาน', 404);
@@ -113,7 +113,7 @@ function employee_signature_remember(int $employeeId, string $email, string $png
 {
     if (!employee_signature_can_remember($employeeId, $email)) return false;
     $ids = [$employeeId];
-    foreach (employee_group_rows(db()->query('SELECT * FROM employees ORDER BY source_company_id, id')->fetchAll()) as $group) {
+    foreach (employee_group_rows(db()->query('SELECT * FROM employees WHERE deleted_at IS NULL ORDER BY source_company_id, id')->fetchAll()) as $group) {
         if (in_array($employeeId, $group['member_ids'], true)) $ids = $group['member_ids'];
     }
     db()->prepare("UPDATE employees SET signature_data=?, signature_source='manual', signature_updated_at=NOW() WHERE id IN (" . implode(',', array_fill(0, count($ids), '?')) . ')')

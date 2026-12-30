@@ -90,6 +90,12 @@ try{
  $GLOBALS['ithub_config']['smtp']['enabled']=false;$t=update_ticket($pending,['status'=>'in_progress'],$actor);
  verify($t['status']==='in_progress'&&$t['purchase_approvals']['director']['mail_status']==='failed'&&$t['purchase_approvals']['md']['mail_status']==='failed','Mail failure keeps the started status and failed rows for manual resend');
  $GLOBALS['ithub_config']['smtp']['enabled']=true;$pdo->prepare("UPDATE ticket_approvals SET expires_at=DATE_SUB(NOW(),INTERVAL 1 SECOND) WHERE ticket_id=? AND stage='purchase_director'")->execute([$pending]);$t=purchase_signature_request($pending,['role'=>'director','approver_id'=>1],$actor);verify($t['purchase_approvals']['director']['mail_status']==='sent'&&$t['purchase_approvals']['director']['attempt']===1,'Failed auto request can be resent manually');
+ $mdRequest=['role'=>'md','approver_id'=>2];
+ rejects(fn()=>purchase_signature_request($pending,$mdRequest,$actor),429);
+ $pdo->prepare("UPDATE ticket_approvals SET expires_at=NOW()+INTERVAL 7 DAY+INTERVAL 7 HOUR WHERE ticket_id=? AND stage='purchase_md'")->execute([$pending]);
+ $t=purchase_signature_request($pending,$mdRequest,$actor);
+ verify($t['purchase_approvals']['md']['mail_status']==='sent','Clock rollback allows retry after failed delivery');
+ rejects(fn()=>purchase_signature_request($pending,$mdRequest,$actor),429);
  $rep=create_ticket(['type'=>'repair','requester_name'=>'Repair Requester','requester_dept'=>'Fixture Department','description'=>'Repair fixture','equipment'=>'Fixture device','requester_signature_data'=>$png],null);$rid=(int)db()->query('SELECT MAX(id) FROM tickets')->fetchColumn();update_ticket($rid,['status'=>'in_progress'],$actor);verify($count($rid)===0,'Other ticket types are not auto-requested');
  echo "PASS: $checks purchase sign-off checks; temporary tables and loopback SMTP only\n";
 }finally{proc_terminate($process);foreach($pipes as $p)fclose($p);proc_close($process);@unlink($capture);}

@@ -150,7 +150,7 @@ function request_edit_return(int $id,array $body,array $admin): array
         if($ticket['type']!=='purchase')fail('การส่งกลับให้ผู้ขอแก้ไขใช้กับใบขอซื้อ FM-IT-007 เท่านั้น',422);
         if(!filter_var($ticket['requester_email'],FILTER_VALIDATE_EMAIL))fail('คำขอนี้ไม่มีอีเมลผู้ขอที่ถูกต้อง Admin สามารถแก้ไขรายละเอียดให้ได้',422);
         $previous=request_edit_latest($id);
-        if($previous&&strtotime($previous['created_at'])>time()-60&&$previous['mail_status']!=='failed')fail('กรุณารอ 1 นาทีก่อนส่งกลับอีกครั้ง',429);
+        if ($previous && $previous['mail_status'] !== 'failed' && mail_resend_limited(strtotime($previous['created_at']))) fail('กรุณารอ 1 นาทีก่อนส่งกลับอีกครั้ง', 429);
         $token=bin2hex(random_bytes(32));
         $pdo->prepare("UPDATE ticket_edit_requests SET status='superseded' WHERE ticket_id=? AND status='pending'")->execute([$id]);
         $pdo->prepare('INSERT INTO ticket_edit_requests(ticket_id,created_by,reason,requester_email,token_hash,expires_at) VALUES(?,?,?,?,?,DATE_ADD(NOW(),INTERVAL 7 DAY))')

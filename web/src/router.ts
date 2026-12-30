@@ -33,7 +33,7 @@ const router = createRouter({
         { path: 'assets/new', name: 'asset-new', component: () => import('./views/admin/AssetForm.vue') },
         { path: 'assets/:id', name: 'asset-detail', component: () => import('./views/admin/AssetDetail.vue'), props: (r) => ({ id: Number(r.params.id) }) },
         { path: 'assets/:id/edit', name: 'asset-edit', component: () => import('./views/admin/AssetForm.vue'), props: (r) => ({ id: Number(r.params.id) }) },
-        { path: 'admins', name: 'admins', component: () => import('./views/admin/Admins.vue') },
+        { path: 'admins', alias: 'users', name: 'admins', component: () => import('./views/admin/Admins.vue') },
         { path: 'nas', name: 'nas', component: () => import('./views/admin/Nas.vue') },
         { path: 'employees', name: 'employees', component: () => import('./views/admin/Employees.vue') },
         { path: 'documents', name: 'documents', component: () => import('./views/admin/Documents.vue') },

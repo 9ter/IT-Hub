@@ -65,6 +65,12 @@ function borrowChanges(a:BorrowRequestData,b:BorrowRequestData){
   return rows.filter(([,f])=>f(a)!==f(b)).map(([label,f])=>({label,before:f(a),after:f(b)}))
 }
 export function requestEditChanges(before:string,after:string):{label:string;before:string;after:string}[]{
+  const company=(snapshot:string)=>{try{return JSON.parse(snapshot)?.request?.requester_company?.name as string|undefined}catch{return undefined}}
+  const ca=company(before),cb=company(after)
+  const companyRow=ca!==cb?[{label:'บริษัทผู้แจ้ง (หัวเอกสาร)',before:ca||'ไม่ได้ระบุ',after:cb||'ไม่ได้ระบุ'}]:[]
+  return [...companyRow,...requestFieldChanges(before,after)]
+}
+function requestFieldChanges(before:string,after:string):{label:string;before:string;after:string}[]{
   try{const s=JSON.parse(before);if(s?.request&&'borrow_items' in s.request){const t=JSON.parse(after);return borrowChanges(borrowRequestData({...s.request,description:s.description}),borrowRequestData({...t.request,description:t.description}))}}catch{/* fall through */}
   const read=(snapshot:string)=>{try{const s=JSON.parse(snapshot);return purchaseRequestData({...s.request,description:s.description})}catch{return purchaseRequestData({})}}
   const a=read(before),b=read(after)

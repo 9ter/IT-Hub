@@ -24,7 +24,7 @@ const nav = [
   { to: '/admin/backups', label: 'รายงาน Backup Server', icon: 'server' },
   { to: '/admin/maintenance-plan', label: 'แผนบำรุงรักษา / สำรองข้อมูล', icon: 'calendar' },
   { to: '/admin/employees', label: 'ข้อมูลพนักงาน', icon: 'users' },
-  { to: '/admin/admins', label: 'ผู้ดูแลระบบ', icon: 'users' },
+  { to: '/admin/admins', label: 'จัดการบัญชีผู้ดูแล', icon: 'users' },
   { to: '/admin/nas', label: 'Map NAS', icon: 'server' },
 ]
 
@@ -33,7 +33,9 @@ watch(() => route.path, refreshPending)
 onMounted(startPendingPoll)
 onBeforeUnmount(stopPendingPoll)
 
-const isActive = (item: (typeof nav)[number]) => (item.exact ? route.path === item.to : route.path.startsWith(item.to))
+const isActive = (item: (typeof nav)[number]) => item.to === '/admin/admins'
+  ? route.name === 'admins'
+  : item.exact ? route.path === item.to : route.path.startsWith(item.to)
 
 async function logout() {
   await api.post('/auth/logout').catch(() => {})

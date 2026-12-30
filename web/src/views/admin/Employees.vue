@@ -87,6 +87,26 @@ async function save() {
   } catch(e) { if (e instanceof ApiError) errors.value = e.errors; toast((e as Error).message, 'error') }
   finally { busy.value = false }
 }
+const deleting = ref<Employee | null>(null)
+const deleteError = ref('')
+async function deleteEmployee() {
+  const employee = deleting.value
+  if (!employee || busy.value) return
+  busy.value = true
+  deleteError.value = ''
+  try {
+    employees.value = await api.del<Employee[]>(`/admin/employees/${employee.id}`, { member_ids: memberIds(employee) })
+    if (company.value && !companies.value.includes(company.value)) company.value = ''
+    deleting.value = null
+    loadSignatures()
+    toast('ลบพนักงานออกจาก IT Hub แล้ว')
+  } catch (e) {
+    deleteError.value = (e as Error).message
+  } finally {
+    busy.value = false
+  }
+}
+
 async function sync() {
   if (busy.value) return
   busy.value = true
@@ -196,7 +216,12 @@ async function signatureAction(action: 'set' | 'remove' | 'reset') {
   <section v-else class="card overflow-hidden"><div class="table-wrap"><table class="table"><thead><tr><th>ชื่อ-นามสกุล / ตำแหน่ง</th><th>บริษัท / แผนก</th><th>ติดต่อ</th><th>ลายเซ็น</th><th>สถานะ</th><th>ที่มา</th><th /></tr></thead><tbody>
     <tr v-for="employee in filtered" :key="employee.id"><td><p class="font-medium">{{ employee.full_name }}</p><p class="text-xs text-slate-500 dark:text-slate-400">{{ employee.position || '—' }}</p></td><td><p v-for="name in companyNames(employee)" :key="name">{{ name }}</p><p class="text-xs text-slate-500 dark:text-slate-400">{{ employee.department || '—' }}</p></td><td><p>{{ employee.email || '—' }}</p><p class="text-xs text-slate-500 dark:text-slate-400">{{ employee.phone }}</p></td>
       <td><button type="button" class="group block text-left" :disabled="signaturesLoading" :aria-label="`ลายเซ็น ${employee.full_name}`" @click="openSignature(employee)"><div v-if="signatureOf(employee)" class="flex h-10 w-28 items-center justify-center rounded border border-slate-200 bg-white p-0.5 group-hover:border-brand-400 dark:border-slate-600"><SignatureImage :src="signatureOf(employee)!" :alt="`ลายเซ็น ${employee.full_name}`" class="max-h-full max-w-full object-contain" /></div><p v-else class="text-xs text-slate-400 group-hover:text-brand-600">{{ signaturesLoading ? 'กำลังโหลด...' : '+ เพิ่มลายเซ็น' }}</p><p v-if="sourceOf(employee) === 'manual'" class="mt-0.5 text-[11px] text-brand-700 dark:text-brand-300">ตั้งใน IT Hub</p></button></td>
-      <td><p :class="employee.is_active ? 'text-green-700 dark:text-green-300' : 'text-slate-400'">{{ employee.is_active ? 'ใช้งาน' : 'ปิดใช้งาน' }}</p><p v-if="employee.can_approve" class="text-xs text-brand-700 dark:text-brand-300">ผู้อนุมัติ</p></td><td class="text-xs text-slate-500 dark:text-slate-400">{{ employee.source_user_id ? 'E-Procurement' : 'เพิ่มเอง' }}<p v-if="employee.synced_at">{{ fmtDateTime(employee.synced_at) }}</p></td><td><button class="btn-secondary" :disabled="busy" @click="open(employee)">แก้ไข</button></td></tr>
+      <td><p :class="employee.is_active ? 'text-green-700 dark:text-green-300' : 'text-slate-400'">{{ employee.is_active ? 'ใช้งาน' : 'ปิดใช้งาน' }}</p><p v-if="employee.can_approve" class="text-xs text-brand-700 dark:text-brand-300">ผู้อนุมัติ</p></td><td class="text-xs text-slate-500 dark:text-slate-400">{{ employee.source_user_id ? 'E-Procurement' : 'เพิ่มเอง' }}<p v-if="employee.synced_at">{{ fmtDateTime(employee.synced_at) }}</p></td><td>
+        <div class="flex flex-wrap gap-2">
+          <button class="btn-secondary" :disabled="busy" @click="open(employee)">แก้ไข</button>
+          <button class="btn-secondary text-red-700 dark:text-red-300" :aria-label="`ลบ ${employee.full_name}`" :disabled="busy" @click="deleteError = ''; deleting = employee">ลบ</button>
+        </div>
+      </td></tr>
     <tr v-if="!filtered.length"><td colspan="7" class="py-8 text-center text-slate-500 dark:text-slate-400">ไม่พบข้อมูลพนักงาน</td></tr>
   </tbody></table></div><p class="border-t border-slate-100 dark:border-slate-700 px-4 py-3 text-xs text-slate-500 dark:text-slate-400">แสดง {{ filtered.length }} จาก {{ employees.length }} รายการ<template v-if="!signaturesLoading && !signatureLoadError"> · มีลายเซ็น {{ signedCount }} รายการ</template></p></section>
 
@@ -225,6 +250,21 @@ async function signatureAction(action: 'set' | 'remove' | 'reset') {
         <button v-if="signing.source_user_id && sourceOf(signing) === 'manual'" type="button" class="btn-secondary" :disabled="signatureBusy" @click="signatureAction('reset')">ใช้ตาม E-Procurement</button>
       </div>
     </form>
+  </Modal>
+
+  <Modal v-if="deleting" title="ยืนยันการลบพนักงาน" @close="!busy && (deleting = null)">
+    <div class="space-y-3 text-sm">
+      <p class="break-words font-semibold">{{ deleting.full_name }} {{ deleting.email ? '(' + deleting.email + ')' : '' }}</p>
+      <p>ลบออกจากรายชื่อใน IT Hub สำหรับทุกบริษัทด้านล่างนี้หรือไม่?</p>
+      <ul class="list-disc pl-5"><li v-for="name in companyNames(deleting)" :key="name">{{ name }}</li></ul>
+      <p>เอกสารและลายเซ็นที่ลงนามแล้วจะยังอยู่</p>
+      <p v-if="deleting.source_user_id">ข้อมูลใน E-Procurement จะไม่เปลี่ยน และการดึงข้อมูลครั้งถัดไปจะไม่เพิ่มรายการนี้กลับมา</p>
+      <p v-if="deleteError" role="alert" class="field-error">{{ deleteError }}</p>
+      <div class="flex justify-end gap-2">
+        <button class="btn-secondary" :disabled="busy" @click="deleting = null">ยกเลิก</button>
+        <button class="btn-danger" :disabled="busy" @click="deleteEmployee">{{ busy ? 'กำลังลบ...' : 'ยืนยันการลบ' }}</button>
+      </div>
+    </div>
   </Modal>
 
   <Modal v-if="editing" :title="editing === 'new' ? 'เพิ่มพนักงาน' : 'แก้ไขพนักงาน'" @close="!busy && (editing = null)">

@@ -148,7 +148,7 @@ function purchase_signature_request(int $id,array $body,array $actor): array
         $resend=$latest && $latest['status']==='pending' && purchase_approval_matches($latest,$t);
         if($latest && $latest['status']==='approved' && purchase_approval_matches($latest,$t))fail('ตำแหน่งนี้ลงนามสำหรับข้อมูลปัจจุบันแล้ว',409);
         // Enforce the resend interval before committing any draft changes.
-        if($resend && $latest['expires_at'] && strtotime($latest['expires_at'])-7*86400>time()-60)fail('กรุณารอ 1 นาทีก่อนส่งอีกครั้ง',429);
+        if ($resend) check_signature_resend($latest['expires_at']);
         $pdo->prepare('UPDATE tickets SET details=?,resolution=?,completion_revision=? WHERE id=?')->execute([$t['details'],$resolution,$t['completion_revision'],$id]);
         receipt_signature_capture($t,$actor);
         if(!$resend){

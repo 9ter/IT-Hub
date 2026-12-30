@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 function employee_list(): array
 {
-    return employee_group_rows(db()->query('SELECT * FROM employees ORDER BY source_company_id, company, department, full_name, id')->fetchAll());
+    return employee_group_rows(db()->query('SELECT * FROM employees WHERE deleted_at IS NULL ORDER BY source_company_id, company, department, full_name, id')->fetchAll());
 }
 
 /** Group identical source identities while preserving membership IDs used by approvals. */
@@ -38,6 +38,45 @@ function employee_approvers(): array
         array_flip(['id', 'full_name', 'company', 'companies', 'department', 'position'])), $rows));
 }
 
+function employee_delete(int $id, array $body, int $adminId): array
+{
+    $db = db();
+    $db->beginTransaction();
+    try {
+        // Rebuild the displayed group under lock. Never trust client-supplied IDs as delete targets.
+        $rows = $db->query('SELECT * FROM employees WHERE deleted_at IS NULL ORDER BY source_company_id, company, department, full_name, id FOR UPDATE')->fetchAll();
+        $ids = null;
+        foreach (employee_group_rows($rows) as $group) {
+            if ((int)$group['id'] === $id) $ids = $group['member_ids'];
+        }
+        if (!$ids) fail('ไม่พบพนักงาน กรุณาโหลดหน้าใหม่', 404);
+        if ($ids !== ($body['member_ids'] ?? null)) fail('รายชื่อบริษัทเปลี่ยนแล้ว กรุณาโหลดหน้าใหม่', 409);
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $checks = [
+            "SELECT 1 FROM ticket_approvals a JOIN tickets t ON t.id=a.ticket_id
+             WHERE a.employee_id IN ($marks) AND a.status='pending' AND t.deleted_at IS NULL
+               AND t.status NOT IN ('cancelled','rejected')
+               AND NOT EXISTS (SELECT 1 FROM ticket_approvals newer WHERE newer.ticket_id=a.ticket_id
+                   AND newer.stage=a.stage AND newer.attempt>a.attempt) LIMIT 1",
+            "SELECT 1 FROM it_document_signatures s JOIN it_documents d ON d.id=s.document_id
+             WHERE s.employee_id IN ($marks) AND s.status IN ('pending','waiting')
+               AND d.deleted_at IS NULL AND d.status IN ('request_review','completion_review') LIMIT 1",
+        ];
+        foreach ($checks as $sql) {
+            $check = $db->prepare($sql);
+            $check->execute($ids);
+            if ($check->fetchColumn()) fail('ยังมีใบงานหรือเอกสารรอลงนาม กรุณาดำเนินการให้เรียบร้อยก่อนลบ', 409);
+        }
+        $db->prepare("UPDATE employees SET deleted_at=NOW(), deleted_by=?, is_active=0 WHERE id IN ($marks)")
+            ->execute([$adminId, ...$ids]);
+        $db->commit();
+    } catch (Throwable $e) {
+        $db->rollBack();
+        throw $e;
+    }
+    return employee_list();
+}
+
 function employee_save(?int $id, array $body): array
 {
     $in = new Input($body);
@@ -65,7 +104,7 @@ function employee_save(?int $id, array $body): array
         $db = db();
         $db->beginTransaction();
         try {
-            $rows = $db->query('SELECT * FROM employees ORDER BY source_company_id, id FOR UPDATE')->fetchAll();
+            $rows = $db->query('SELECT * FROM employees WHERE deleted_at IS NULL ORDER BY source_company_id, id FOR UPDATE')->fetchAll();
             $existing = null;
             foreach ($rows as $row) if ((int)$row['id'] === $id) $existing = $row;
             if (!$existing) fail('ไม่พบพนักงาน', 404);
@@ -136,11 +175,11 @@ function employee_sync(?PDO $source = null): array
         $db->exec('UPDATE employees SET is_active=0 WHERE source_user_id IS NOT NULL');
         $save = $db->prepare('INSERT INTO employees (source_user_id,source_company_id,full_name,email,phone,company,department,position,is_active,can_approve,synced_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE full_name=VALUES(full_name),email=VALUES(email),phone=VALUES(phone),company=VALUES(company),
-            department=VALUES(department),position=VALUES(position),is_active=VALUES(is_active),synced_at=NOW()');
+            department=VALUES(department),position=VALUES(position),is_active=IF(deleted_at IS NULL,VALUES(is_active),0),synced_at=NOW()');
         // Signatures set or removed in IT Hub (signature_source='manual') are kept.
         $sig = $db->prepare("UPDATE employees SET signature_updated_at=IF(signature_data <=> ?, signature_updated_at, NOW()),
             signature_data=?, signature_source=IF(? IS NULL, NULL, 'epro')
-            WHERE source_user_id=? AND source_company_id=? AND (signature_source IS NULL OR signature_source='epro')");
+            WHERE deleted_at IS NULL AND source_user_id=? AND source_company_id=? AND (signature_source IS NULL OR signature_source='epro')");
         foreach ($rows as $row) {
             $validEmail = filter_var($row['email'], FILTER_VALIDATE_EMAIL) ? $row['email'] : null;
             $save->execute([$row['source_user_id'], $row['source_company_id'], mb_substr($row['full_name'],0,150), $validEmail,

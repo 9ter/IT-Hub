@@ -7,6 +7,7 @@ import ServiceRequestPrint from '@/components/ServiceRequestPrint.vue'
 import DocumentPrint from '@/components/DocumentPrint.vue'
 import PurchaseSignatures from '@/components/PurchaseSignatures.vue'
 import RequestEditControls from '@/components/RequestEditControls.vue'
+import TicketCompanyEdit from '@/components/TicketCompanyEdit.vue'
 import { purchasePrintDocument } from '@/purchasePrint'
 import { emailAddress, emailPrintDocument } from '@/emailPrint'
 import SignatureImage from '@/components/SignatureImage.vue'
@@ -422,7 +423,10 @@ const signatures = computed(() =>
               <dd class="font-medium">{{ value }}</dd>
             </div>
           </dl>
-          <button v-if="ticket.has_photo" class="mt-4 block" @click="photoOpen = true">
+          <a v-if="ticket.has_pdf" class="btn-secondary mt-4" :href="photoUrl(ticket.id)" :download="`${ticket.ticket_no}.pdf`">
+            <Icon name="download" :size="18" /> ดาวน์โหลดไฟล์แนบ PDF
+          </a>
+          <button v-else-if="ticket.has_photo" class="mt-4 block" @click="photoOpen = true">
             <img :src="photoUrl(ticket.id)" alt="รูปที่แนบ" class="max-h-56 rounded-xl border border-slate-200" />
           </button>
           <RequestEditControls v-if="ticket.type==='purchase'||ticket.type==='borrow'" :key="ticket.id" :ticket="ticket" :busy="saving||purchaseBusy||sendingCompletion||borrowDeciding" @updated="applyPurchaseUpdate" @busy="purchaseBusy=$event" />
@@ -574,7 +578,7 @@ const signatures = computed(() =>
           <h2 class="font-semibold">ผู้แจ้ง</h2>
           <dl class="mt-3 space-y-2">
             <div class="flex gap-2"><Icon name="user" :size="16" class="mt-0.5 text-slate-400" /><dd>{{ ticket.requester_name }}</dd></div>
-            <div class="flex gap-2"><Icon name="building" :size="16" class="mt-0.5 text-slate-400" /><dd>{{ ticket.requester_dept ?? '-' }}<span v-if="ticketCompany(ticket.details)" class="block text-xs text-slate-500 dark:text-slate-400">{{ ticketCompany(ticket.details)!.name }}</span></dd></div>
+            <div class="flex gap-2"><Icon name="building" :size="16" class="mt-0.5 text-slate-400" /><dd>{{ ticket.requester_dept ?? '-' }}<span class="block text-xs text-slate-500 dark:text-slate-400">{{ ticketCompany(ticket.details)?.name ?? 'ไม่ได้ระบุบริษัท (พิมพ์เป็น ' + DEFAULT_COMPANY_NAME + ')' }}<TicketCompanyEdit :key="ticket.id" :ticket="ticket" :busy="saving||purchaseBusy||sendingCompletion||borrowDeciding" @updated="applyPurchaseUpdate" @busy="purchaseBusy=$event" /></span></dd></div>
             <div v-if="ticket.requester_phone" class="flex gap-2">
               <Icon name="device" :size="16" class="mt-0.5 text-slate-400" /><a :href="`tel:${ticket.requester_phone}`" class="text-brand-700 dark:text-brand-300">{{ ticket.requester_phone }}</a>
             </div>

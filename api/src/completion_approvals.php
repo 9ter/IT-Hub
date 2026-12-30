@@ -26,7 +26,7 @@ function approver_id_by_name(string $name): ?int
 
 function completion_default_approver_id(): ?int
 {
-    return approver_id_by_name((string)cfg('completion_default_approver_name','สมไชย อักษร'));
+    return approver_id_by_name((string)cfg('completion_default_approver_name','วิศวะนนท์ อรุณเจริญพร'));
 }
 
 /** Default recipient per FM-IT-007 signing role (IT may still choose someone else). */
@@ -144,7 +144,7 @@ function completion_request(int $id, array $body, array $admin): array
         }
         foreach ($sends as $stage => $resend) {
             $latest = $plan[$stage]['latest'];
-            if ($resend && $latest['expires_at'] && strtotime($latest['expires_at'])-7*86400 > time()-60) fail('กรุณารอ 1 นาทีก่อนส่งอีกครั้ง',429);
+            if ($resend) check_signature_resend($latest['expires_at']);
         }
         $pdo->prepare('UPDATE tickets SET resolution=?,completion_revision=? WHERE id=?')->execute([$resolution,$revision,$id]);
         if ($emailChanged) $pdo->prepare('UPDATE tickets SET details=? WHERE id=?')->execute([$ticket['details'],$id]);

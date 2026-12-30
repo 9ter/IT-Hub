@@ -102,6 +102,32 @@ $pdo->prepare('UPDATE purchase_users SET signature_data=? WHERE id=100')->execut
 employee_sync($pdo);
 check(employee_saved_signature($a10, 'a@example.com', false) === null, 'Inactive source user cannot supply a signature');
 
+// Deletion affects the confirmed local group only, even after the source reactivates it.
+$pdo->exec('CREATE TEMPORARY TABLE tickets (id INT, status TEXT, deleted_at DATETIME)');
+$pdo->exec('CREATE TEMPORARY TABLE ticket_approvals (employee_id INT, ticket_id INT, stage TEXT, attempt INT, status TEXT)');
+$pdo->exec('CREATE TEMPORARY TABLE it_documents (id INT, status TEXT, deleted_at DATETIME)');
+$pdo->exec('CREATE TEMPORARY TABLE it_document_signatures (employee_id INT, document_id INT, status TEXT)');
+$pdo->exec("INSERT INTO tickets VALUES (1,'new',NULL)");
+$pdo->exec("INSERT INTO ticket_approvals VALUES ($a20,1,'request',1,'pending')");
+$groupBody = ['member_ids'=>[$a10,$a20]];
+rejects(fn()=>employee_delete($a10, ['member_ids'=>[$a10,$b10]], 1), 409, 'Reject changed or unrelated membership IDs');
+rejects(fn()=>employee_delete($a10, $groupBody, 1), 409, 'Pending ticket protects the entire group');
+$pdo->exec("UPDATE ticket_approvals SET status='approved'");
+$pdo->exec("INSERT INTO it_documents VALUES (1,'completion_review',NULL)");
+$pdo->exec("INSERT INTO it_document_signatures VALUES ($a10,1,'waiting')");
+rejects(fn()=>employee_delete($a10, $groupBody, 1), 409, 'Waiting signer protected');
+$pdo->exec("UPDATE it_documents SET status='approved'");
+employee_delete($a10, $groupBody, 1);
+$pdo->exec('UPDATE purchase_users SET is_active=1 WHERE id=100');
+employee_sync($pdo);
+check(!in_array($a10,array_column(employee_list(),'id')) && !$row(100,10)['is_active'] && !$row(100,20)['is_active'], 'Sync does not restore deleted memberships');
+check($row(100,20)['deleted_by']==1 && !$row(200,10)['deleted_at'], 'Only confirmed memberships marked');
+check(!isset(employee_signature_map()['signatures']->{$a10}), 'Deleted signature hidden');
+rejects(fn()=>employee_signature_update($a10,'remove'),404,'Deleted employee cannot be edited');
+employee_delete($manualId,['member_ids'=>[$manualId]],1);
+check(!in_array($manualId,array_column(employee_approvers(),'id')), 'Removed manual approver unavailable');
+check($pdo->query("SELECT status FROM ticket_approvals")->fetchColumn()==='approved','Approval history retained');
+
 // ---- source failure keeps IT Hub data ----
 $pdo->exec('DROP TEMPORARY TABLE purchase_companies');
 $before = $pdo->query('SELECT COUNT(*), SUM(signature_data IS NOT NULL) FROM employees')->fetch(PDO::FETCH_NUM);

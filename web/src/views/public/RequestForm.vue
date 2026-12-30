@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, ApiError, type PublicAsset, type TicketType, type Approver } from '@/api'
 import Icon from '@/components/Icon.vue'
@@ -148,15 +148,50 @@ const descPlaceholder = computed(() =>
   })[type.value],
 )
 
+const readingPhoto = ref(false)
+watch(type, removePhoto)
+onUnmounted(removePhoto)
+
 async function onPhoto(e: Event) {
-  const file = (e.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  photo.value = await shrinkImage(file)
-  if (photoPreview.value) URL.revokeObjectURL(photoPreview.value)
-  photoPreview.value = URL.createObjectURL(photo.value)
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file || readingPhoto.value) return
+  input.value = ''
+  delete errors.value.photo
+  readingPhoto.value = true
+  try {
+    if (type.value === 'service' && (file.type === 'application/pdf' || /\.pdf$/i.test(file.name))) {
+      if (file.size > 8 * 1024 * 1024) {
+        errors.value.photo = 'กรุณาเลือก PDF ขนาดไม่เกิน 8 MB'
+        return
+      }
+      const header = await file.slice(0, 5).text()
+      const trailer = await file.slice(-2048).text()
+      if (!input.isConnected) return
+      if (header !== '%PDF-' || !trailer.includes('%%EOF')) {
+        errors.value.photo = 'ไฟล์ PDF ไม่สมบูรณ์ กรุณาเลือกไฟล์ใหม่'
+        return
+      }
+      photo.value = file
+      return
+    }
+    const image = await shrinkImage(file)
+    if (!input.isConnected) return
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(image.type) || image.size > 8 * 1024 * 1024) {
+      errors.value.photo = 'กรุณาเลือกรูป JPG, PNG หรือ WebP ขนาดไม่เกิน 8 MB'
+      return
+    }
+    photoPreview.value = URL.createObjectURL(image)
+    photo.value = image
+  } catch {
+    errors.value.photo = 'อ่านรูปไม่ได้ กรุณาเลือกรูปใหม่'
+  } finally {
+    readingPhoto.value = false
+  }
 }
 
 function removePhoto() {
+  delete errors.value.photo
   photo.value = null
   if (photoPreview.value) URL.revokeObjectURL(photoPreview.value)
   photoPreview.value = ''
@@ -164,18 +199,21 @@ function removePhoto() {
 
 /** ย่อรูปจากกล้องมือถือให้ไม่เกิน 1600px เพื่ออัปโหลดเร็ว */
 async function shrinkImage(file: File): Promise<File> {
+  const bitmap = await createImageBitmap(file)
   try {
-    const bitmap = await createImageBitmap(file)
     const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
     if (scale === 1 && file.size < 1.5 * 1024 * 1024) return file
     const canvas = document.createElement('canvas')
     canvas.width = Math.round(bitmap.width * scale)
     canvas.height = Math.round(bitmap.height * scale)
-    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
     const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85))
     return blob ? new File([blob], 'photo.jpg', { type: 'image/jpeg' }) : file
-  } catch {
-    return file
+  } finally {
+    bitmap.close()
   }
 }
 
@@ -220,7 +258,7 @@ function payload() {
 }
 
 async function submit() {
-  if (submitting.value) return
+  if (submitting.value || readingPhoto.value) return
   errors.value = {}
   formError.value = ''
   if (type.value === 'purchase') {
@@ -248,6 +286,7 @@ async function submit() {
     if (remember.value) {
       saveRequester({ requester_name: f.requester_name, requester_dept: f.requester_dept, requester_phone: f.requester_phone, requester_email: f.requester_email, position: f.position })
     }
+    removePhoto()
     result.value = res
     f.requester_signature_data = ''
     window.scrollTo({ top: 0 })
@@ -355,20 +394,6 @@ const inputClass = (k: string) => ['input', err(k) && 'input-error']
               <label class="label" for="location">สถานที่</label>
               <input id="location" v-model="f.location" class="input" placeholder="เช่น อาคาร 1 ชั้น 2 ฝ่ายบัญชี" />
             </div>
-          </div>
-          <div>
-            <span class="label">แนบรูป (ถ้ามี)</span>
-            <div v-if="photoPreview" class="relative inline-block">
-              <img :src="photoPreview" alt="รูปที่แนบ" class="max-h-48 rounded-xl border border-slate-200" />
-              <button type="button" class="absolute -top-2 -right-2 grid size-7 place-items-center rounded-full bg-slate-900 text-white" aria-label="ลบรูป" @click="removePhoto">
-                <Icon name="x" :size="14" />
-              </button>
-            </div>
-            <label v-else class="btn-secondary w-full cursor-pointer border-dashed py-4">
-              <Icon name="camera" /> ถ่ายรูป / เลือกรูปอาการ
-              <input type="file" accept="image/*" class="sr-only" @change="onPhoto" />
-            </label>
-            <p v-if="err('photo')" class="field-error">{{ err('photo') }}</p>
           </div>
         </template>
 
@@ -518,6 +543,30 @@ const inputClass = (k: string) => ['input', err(k) && 'input-error']
             </div>
           </details>
         </template>
+
+        <div v-if="type === 'repair' || type === 'service'" :key="type">
+          <span class="label">{{ type === 'service' ? 'แนบรูปภาพหรือ PDF' : 'แนบรูปภาพ' }} (ถ้ามี)</span>
+          <div v-if="photoPreview" class="relative inline-block">
+            <img :src="photoPreview" alt="รูปที่แนบ" class="max-h-48 rounded-xl border border-slate-200" />
+            <button type="button" class="absolute -top-2 -right-2 grid size-7 place-items-center rounded-full bg-slate-900 text-white" aria-label="ลบรูป" :disabled="submitting" @click="removePhoto">
+              <Icon name="x" :size="14" />
+            </button>
+          </div>
+          <div v-else-if="photo" class="flex items-center gap-3 rounded-xl border border-slate-300 p-3 dark:border-slate-600">
+            <span class="rounded bg-red-100 px-2 py-1 text-xs font-bold text-red-800">PDF</span>
+            <span class="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">{{ photo.name }}
+              <span class="block text-xs text-slate-500 dark:text-slate-400">{{ Math.ceil(photo.size / 1024) }} KB</span>
+            </span>
+            <button type="button" class="btn-secondary" :disabled="submitting" aria-label="ลบไฟล์ PDF" @click="removePhoto"><Icon name="x" :size="16" /></button>
+          </div>
+          <label v-else class="btn-secondary w-full cursor-pointer border-dashed py-4 focus-within:ring-2">
+            <Icon :name="type === 'repair' ? 'camera' : 'upload'" />
+            {{ readingPhoto ? 'กำลังเตรียมไฟล์…' : type === 'repair' ? 'ถ่ายรูป / เลือกรูปอาการ' : 'เลือกรูปภาพหรือ PDF' }}
+            <input type="file" :accept="type === 'service' ? 'image/jpeg,image/png,image/webp,application/pdf,.pdf' : 'image/jpeg,image/png,image/webp'" :disabled="readingPhoto || submitting" class="sr-only" @change="onPhoto" />
+          </label>
+          <p v-if="type === 'service'" class="mt-2 text-xs text-slate-500 dark:text-slate-400">แนบได้ 1 ไฟล์ (JPG, PNG, WebP หรือ PDF) ขนาดไม่เกิน 8 MB · เฉพาะผู้ดูแล IT ที่เปิดดูได้</p>
+          <p v-if="err('photo')" role="alert" class="field-error">{{ err('photo') }}</p>
+        </div>
       </section>
 
       <!-- ===== ผู้แจ้ง ===== -->
@@ -577,7 +626,7 @@ const inputClass = (k: string) => ['input', err(k) && 'input-error']
 
       <p v-if="formError" class="mt-4 flex items-center gap-2 rounded-xl bg-red-50 dark:bg-red-900/40 p-3 text-sm text-red-700 dark:text-red-300"><Icon name="alert" :size="16" /> {{ formError }}</p>
 
-      <button class="btn-primary mt-5 w-full py-3.5 text-base" :disabled="submitting">
+      <button class="btn-primary mt-5 w-full py-3.5 text-base" :disabled="submitting || readingPhoto">
         <span v-if="submitting" class="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
         {{ submitting ? 'กำลังส่ง...' : 'ส่งคำขอ' }}
       </button>

@@ -135,3 +135,58 @@ function company_archive_bundle(): array
         return ['companies' => null, 'logos' => (object)[]];
     }
 }
+
+/**
+ * Admin แก้บริษัทของผู้แจ้ง (details.requester_company) — เปลี่ยนหัวเอกสาร/โลโก้ตอนพิมพ์
+ * ไม่เปลี่ยนลายเซ็น: ใบขอซื้อบันทึกในประวัติแก้ไขรายละเอียด เพื่อให้ลายเซ็นเดิมยังเป็นฉบับปัจจุบัน (กติกาเดียวกับแก้รายละเอียด)
+ */
+function ticket_company_update(int $id, array $body, array $admin): array
+{
+    $in = new Input($body);
+    $raw = $in->value('company_id');
+    $company = $raw === null || $raw === '' ? null : requester_company($in);
+    if ($raw === null || $raw === '') $in->error('company_id', 'กรุณาเลือกบริษัท');
+    $reason = $in->str('reason', 2000);
+    $in->check();
+    $expected = $body['from_company_id'] ?? null;
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $s = $pdo->prepare('SELECT * FROM tickets WHERE id=? AND deleted_at IS NULL FOR UPDATE');
+        $s->execute([$id]);
+        $ticket = $s->fetch() ?: fail('ไม่พบคำขอ', 404);
+        $old = json_decode($ticket['details'] ?: '{}', true) ?: [];
+        $current = $old['requester_company'] ?? null;
+        $currentId = isset($current['id']) ? (int)$current['id'] : null;
+        if (($expected === null || $expected === '' ? null : (int)$expected) !== $currentId) {
+            fail('บริษัทของคำขอนี้ถูกเปลี่ยนแล้ว กรุณาโหลดข้อมูลใหม่', 409);
+        }
+        if ($current === $company) fail('บริษัทที่เลือกเหมือนเดิม', 422);
+        $details = json_encode([...$old, 'requester_company' => $company], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $next = [...$ticket, 'details' => $details];
+        $oldName = $current['name'] ?? 'บริษัท อัตถสาร จำกัด (ค่าเริ่มต้น ไม่ได้เลือกไว้)';
+        $note = "Admin เปลี่ยนบริษัทผู้แจ้งจาก {$oldName} เป็น {$company['name']}" . ($reason ? "\nเหตุผล: $reason" : '');
+        if (in_array($ticket['type'], ['purchase', 'borrow'], true)) {
+            $pdo->prepare('INSERT INTO ticket_request_edits(ticket_id,admin_id,edit_request_id,reason,before_snapshot,after_snapshot,work_revision) VALUES(?,?,?,?,?,?,?)')
+                ->execute([$id, $admin['id'], null, $reason ?: 'เปลี่ยนบริษัทผู้แจ้ง', request_edit_snapshot($ticket), request_edit_snapshot($next), $ticket['completion_revision']]);
+        }
+        $pdo->prepare('UPDATE tickets SET details=? WHERE id=?')->execute([$details, $id]);
+        $pdo->prepare('INSERT INTO ticket_logs(ticket_id,admin_id,note,is_public) VALUES(?,?,?,0)')->execute([$id, $admin['id'], $note]);
+        if ($ticket['type'] === 'borrow') {
+            // บันทึก FM-IT-008 ที่สร้างจากคำขอนี้ใช้หัวบริษัทเดียวกัน (ยกเว้นฉบับที่ยกเลิก/ลบแล้ว)
+            $s = $pdo->prepare("SELECT d.id FROM ticket_borrow_decisions b JOIN it_documents d ON d.id=b.document_id
+                WHERE b.ticket_id=? AND d.status<>'cancelled' AND d.deleted_at IS NULL FOR UPDATE");
+            $s->execute([$id]);
+            if ($docId = $s->fetchColumn()) {
+                $pdo->prepare('UPDATE it_documents SET company=?,version=version+1 WHERE id=?')->execute([$company['name'], $docId]);
+                document_log((int)$docId, "เปลี่ยนบริษัทตามคำขอ {$ticket['ticket_no']}: {$oldName} → {$company['name']}", (int)$admin['id']);
+            }
+        }
+        archive_enqueue($id);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+    return ticket_admin($id);
+}

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import SignatureImage from '@/components/SignatureImage.vue'
-import { reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api, ApiError, type AdminRow } from '@/api'
 import Icon from '@/components/Icon.vue'
 import Modal from '@/components/Modal.vue'
@@ -9,9 +9,25 @@ import { fmtDateTime } from '@/format'
 import { auth, toast } from '@/store'
 
 const admins = ref<AdminRow[]>([])
+const query = ref('')
+const status = ref('all')
+const loading = ref(true)
+const loadError = ref('')
+const activeCount = computed(() => admins.value.filter((row) => row.is_active).length)
+const visibleAdmins = computed(() => {
+  const search = query.value.trim().toLowerCase()
+  return admins.value.filter((row) =>
+    (status.value === 'all' || Boolean(row.is_active) === (status.value === 'active')) &&
+    (row.username.toLowerCase().includes(search) || row.display_name.toLowerCase().includes(search)),
+  )
+})
 const editing = ref<AdminRow | 'new' | null>(null)
+const saving = ref(false)
+const editingSelf = computed(() => Boolean(editing.value && editing.value !== 'new' && editing.value.id === auth.admin?.id))
 const f = reactive({ username: '', display_name: '', password: '', is_active: true })
 const errors = ref<Record<string, string>>({})
+const passwordOpen = ref(false)
+const passwordBusy = ref(false)
 const pw = reactive({ current_password: '', new_password: '' })
 const pwErrors = ref<Record<string, string>>({})
 const signatureEditing = ref<AdminRow | null>(null)
@@ -78,8 +94,18 @@ async function saveSignature(remove = false) {
   finally { signatureBusy.value = false }
 }
 
-const load = async () => (admins.value = await api.get<AdminRow[]>('/admin/admins'))
-load()
+async function load() {
+  loading.value = true
+  loadError.value = ''
+  try {
+    admins.value = await api.get<AdminRow[]>('/admin/admins')
+  } catch (e) {
+    loadError.value = (e as Error).message
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
 
 function open(row: AdminRow | 'new') {
   editing.value = row
@@ -88,81 +114,150 @@ function open(row: AdminRow | 'new') {
 }
 
 async function save() {
+  const row = editing.value
+  if (!row || saving.value) return
+  saving.value = true
   errors.value = {}
   try {
     admins.value =
-      editing.value === 'new'
+      row === 'new'
         ? await api.post<AdminRow[]>('/admin/admins', f)
-        : await api.put<AdminRow[]>(`/admin/admins/${(editing.value as AdminRow).id}`, { display_name: f.display_name, is_active: f.is_active, password: f.password })
-    editing.value = null
-    toast('บันทึกแล้ว')
+        : await api.put<AdminRow[]>(`/admin/admins/${row.id}`, { display_name: f.display_name, is_active: f.is_active, password: f.password })
+    const me = admins.value.find((admin) => admin.id === auth.admin?.id)
+    if (me && auth.admin) auth.admin.display_name = me.display_name
+    closeEdit(true)
+    toast(row === 'new' ? 'เพิ่มบัญชีผู้ดูแลแล้ว' : 'บันทึกบัญชีผู้ดูแลแล้ว')
   } catch (e) {
     if (e instanceof ApiError) errors.value = e.errors
     toast((e as Error).message, 'error')
+  } finally {
+    saving.value = false
   }
 }
 
+function closeEdit(saved = false) {
+  if (saving.value && !saved) return
+  editing.value = null
+  f.password = ''
+}
+
+function closePassword() {
+  if (passwordBusy.value) return
+  passwordOpen.value = false
+  Object.assign(pw, { current_password: '', new_password: '' })
+  pwErrors.value = {}
+}
+
 async function changePassword() {
+  if (passwordBusy.value) return
+  passwordBusy.value = true
   pwErrors.value = {}
   try {
     await api.post('/auth/password', pw)
+    passwordOpen.value = false
     Object.assign(pw, { current_password: '', new_password: '' })
     toast('เปลี่ยนรหัสผ่านแล้ว')
   } catch (e) {
     if (e instanceof ApiError) pwErrors.value = e.errors
     toast((e as Error).message, 'error')
+  } finally {
+    passwordBusy.value = false
   }
 }
 </script>
 
 <template>
-  <div class="flex items-center justify-between">
-    <h1 class="text-2xl font-bold">ผู้ดูแลระบบ</h1>
-    <button class="btn-primary" @click="open('new')"><Icon name="plus" :size="16" /> เพิ่มผู้ดูแล</button>
-  </div>
+  <header class="flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold">จัดการบัญชีผู้ดูแล</h1>
+      <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">บัญชีสำหรับเข้าสู่ระบบ Admin ของ IT Hub</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <button class="btn-secondary" @click="passwordOpen = true"><Icon name="key" :size="16" /> เปลี่ยนรหัสผ่านของฉัน</button>
+      <button class="btn-primary" :disabled="loading || !!loadError" @click="open('new')"><Icon name="plus" :size="16" /> เพิ่มผู้ดูแล</button>
+    </div>
+  </header>
 
-  <div class="mt-6 grid gap-6 lg:grid-cols-3">
-    <section class="card overflow-hidden lg:col-span-2">
-      <div class="table-wrap">
-        <table class="table">
-          <thead>
-            <tr><th>ชื่อ</th><th>ชื่อผู้ใช้</th><th>สถานะ</th><th>ลายเซ็น</th><th>เข้าระบบล่าสุด</th><th /></tr>
-          </thead>
-          <tbody>
-            <tr v-for="a in admins" :key="a.id">
-              <td class="font-medium">{{ a.display_name }} <span v-if="a.id === auth.admin?.id" class="text-xs text-slate-400">(คุณ)</span></td>
-              <td class="font-mono text-slate-600 dark:text-slate-300">{{ a.username }}</td>
-              <td>
-                <span :class="['rounded-full px-2 py-0.5 text-xs font-semibold', a.is_active ? 'bg-emerald-50 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' : 'bg-slate-100 dark:bg-slate-900 text-slate-500 dark:text-slate-400']">
-                  {{ a.is_active ? 'ใช้งาน' : 'ปิดใช้งาน' }}
-                </span>
-              </td>
-              <td><button class="btn-ghost px-2 py-1" :aria-label="`จัดการลายเซ็น ${a.display_name}`" @click="openSignature(a)"><SignatureImage v-if="a.signature_data" :src="a.signature_data" :alt="`ลายเซ็น ${a.display_name}`" class="bg-white rounded h-10 w-24 object-contain" /><span v-else class="text-xs text-brand-700 dark:text-brand-300">เพิ่มลายเซ็น</span></button></td>
-              <td class="whitespace-nowrap text-slate-600 dark:text-slate-300">{{ fmtDateTime(a.last_login_at) }}</td>
-              <td><button class="btn-ghost p-2" :aria-label="`แก้ไข ${a.display_name}`" @click="open(a)"><Icon name="edit" :size="16" /></button></td>
-            </tr>
-          </tbody>
-        </table>
+  <section class="card mt-6 overflow-hidden" aria-label="รายการบัญชีผู้ดูแล" :aria-busy="loading">
+    <div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-slate-200 p-4 dark:border-slate-700 sm:p-5">
+      <div class="flex w-full flex-wrap gap-3 sm:w-auto">
+        <div class="min-w-0 flex-1 sm:w-64 sm:flex-none">
+          <label class="label" for="admin_search">ค้นหาบัญชี</label>
+          <input id="admin_search" v-model="query" type="search" class="input" placeholder="ชื่อที่แสดงหรือชื่อผู้ใช้" />
+        </div>
+        <div>
+          <label class="label" for="admin_status">สถานะ</label>
+          <select id="admin_status" v-model="status" class="input">
+            <option value="all">ทั้งหมด</option>
+            <option value="active">เปิดใช้งาน</option>
+            <option value="inactive">ปิดใช้งาน</option>
+          </select>
+        </div>
       </div>
-    </section>
+      <p v-if="!loading && !loadError" class="text-sm text-slate-600 dark:text-slate-300" aria-live="polite">
+        แสดง {{ visibleAdmins.length }} จาก {{ admins.length }} บัญชี · เปิดใช้งาน {{ activeCount }} บัญชี
+      </p>
+    </div>
 
-    <section class="card p-5">
-      <h2 class="flex items-center gap-2 font-semibold"><Icon name="key" :size="18" /> เปลี่ยนรหัสผ่านของฉัน</h2>
-      <form class="mt-4 space-y-3" @submit.prevent="changePassword">
-        <div>
-          <label class="label" for="current_password">รหัสผ่านปัจจุบัน</label>
-          <input id="current_password" v-model="pw.current_password" type="password" autocomplete="current-password" :class="['input', pwErrors.current_password && 'input-error']" />
-          <p v-if="pwErrors.current_password" class="field-error">{{ pwErrors.current_password }}</p>
-        </div>
-        <div>
-          <label class="label" for="new_password">รหัสผ่านใหม่ (8 ตัวขึ้นไป)</label>
-          <input id="new_password" v-model="pw.new_password" type="password" autocomplete="new-password" :class="['input', pwErrors.new_password && 'input-error']" />
-          <p v-if="pwErrors.new_password" class="field-error">{{ pwErrors.new_password }}</p>
-        </div>
-        <button class="btn-secondary w-full">เปลี่ยนรหัสผ่าน</button>
-      </form>
-    </section>
-  </div>
+    <p v-if="loading" role="status" class="p-6 text-sm text-slate-600 dark:text-slate-300">กำลังโหลดบัญชีผู้ดูแล…</p>
+    <div v-else-if="loadError" class="flex flex-wrap items-center gap-3 p-6">
+      <p role="alert" class="field-error">{{ loadError }}</p>
+      <button class="btn-secondary" @click="load">ลองใหม่</button>
+    </div>
+    <div v-else-if="!visibleAdmins.length" class="space-y-3 p-6 text-center">
+      <p class="text-sm text-slate-600 dark:text-slate-300">{{ admins.length ? 'ไม่พบบัญชีที่ตรงกับการค้นหา' : 'ยังไม่มีบัญชีผู้ดูแล' }}</p>
+      <button v-if="admins.length" class="btn-secondary" @click="query = ''; status = 'all'">ล้างตัวกรอง</button>
+    </div>
+    <div v-else class="table-wrap">
+      <table class="table min-w-0 max-md:block">
+        <thead class="max-md:sr-only">
+          <tr><th scope="col">บัญชี</th><th scope="col">สถานะ</th><th scope="col">เข้าระบบล่าสุด</th><th scope="col">ลายเซ็น</th><th scope="col">จัดการ</th></tr>
+        </thead>
+        <tbody class="max-md:block max-md:divide-y max-md:divide-slate-200 dark:max-md:divide-slate-700">
+          <tr v-for="a in visibleAdmins" :key="a.id" class="max-md:grid max-md:grid-cols-2 max-md:gap-x-3 max-md:gap-y-2 max-md:px-4 max-md:py-3 [&>td]:max-md:border-0 [&>td]:max-md:p-0">
+            <td class="min-w-0 max-md:col-span-2 max-md:block">
+              <p class="break-words font-semibold">{{ a.display_name }} <span v-if="a.id === auth.admin?.id" class="text-xs font-normal text-slate-500 dark:text-slate-400">(คุณ)</span></p>
+              <p class="break-all font-mono text-xs text-slate-600 dark:text-slate-300">{{ a.username }}</p>
+            </td>
+            <td class="max-md:block">
+              <span :class="['inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold', a.is_active ? 'bg-emerald-50 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300']">
+                {{ a.is_active ? 'เปิดใช้งาน' : 'ปิดใช้งาน' }}
+              </span>
+            </td>
+            <td class="text-sm text-slate-600 dark:text-slate-300 max-md:block">
+              <span class="block text-xs md:hidden">เข้าระบบล่าสุด</span>
+              {{ a.last_login_at ? fmtDateTime(a.last_login_at) : 'ยังไม่เคยเข้าสู่ระบบ' }}
+            </td>
+            <td class="max-md:block">
+              <button class="btn-ghost px-2 py-1" :aria-label="`จัดการลายเซ็น ${a.display_name}`" @click="openSignature(a)">
+                <SignatureImage v-if="a.signature_data" :src="a.signature_data" :alt="`ลายเซ็น ${a.display_name}`" class="h-10 w-24 rounded bg-white object-contain" />
+                <span v-else class="text-xs text-brand-700 dark:text-brand-300">เพิ่มลายเซ็น</span>
+              </button>
+            </td>
+            <td class="max-md:block max-md:text-right">
+              <button class="btn-secondary whitespace-nowrap px-2 py-1" :aria-label="`แก้ไข ${a.display_name}`" @click="open(a)"><Icon name="edit" :size="16" /> แก้ไข</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <Modal v-if="passwordOpen" title="เปลี่ยนรหัสผ่านของฉัน" @close="closePassword">
+    <form class="space-y-4" @submit.prevent="changePassword">
+      <div>
+        <label class="label" for="current_password">รหัสผ่านปัจจุบัน</label>
+        <input id="current_password" v-model="pw.current_password" type="password" autocomplete="current-password" required :disabled="passwordBusy" :class="['input', pwErrors.current_password && 'input-error']" />
+        <p v-if="pwErrors.current_password" class="field-error">{{ pwErrors.current_password }}</p>
+      </div>
+      <div>
+        <label class="label" for="new_password">รหัสผ่านใหม่ (อย่างน้อย 8 ตัวอักษร)</label>
+        <input id="new_password" v-model="pw.new_password" type="password" autocomplete="new-password" required minlength="8" :disabled="passwordBusy" :class="['input', pwErrors.new_password && 'input-error']" />
+        <p v-if="pwErrors.new_password" class="field-error">{{ pwErrors.new_password }}</p>
+      </div>
+      <button class="btn-primary w-full" :disabled="passwordBusy">{{ passwordBusy ? 'กำลังบันทึก…' : 'เปลี่ยนรหัสผ่าน' }}</button>
+    </form>
+  </Modal>
 
   <Modal v-if="signatureEditing" :title="`ลายเซ็น ${signatureEditing.display_name}`" wide @close="closeSignature">
     <form class="space-y-4" @submit.prevent="saveSignature()">
@@ -176,28 +271,32 @@ async function changePassword() {
     </form>
   </Modal>
 
-  <Modal v-if="editing" :title="editing === 'new' ? 'เพิ่มผู้ดูแล' : 'แก้ไขผู้ดูแล'" @close="editing = null">
-    <form class="space-y-4" @submit.prevent="save">
-      <div>
-        <label class="label" for="a_username">ชื่อผู้ใช้</label>
-        <input id="a_username" v-model="f.username" :disabled="editing !== 'new'" :class="['input font-mono', errors.username && 'input-error']" autocomplete="off" />
-        <p v-if="errors.username" class="field-error">{{ errors.username }}</p>
-      </div>
-      <div>
-        <label class="label" for="a_display">ชื่อที่แสดง</label>
-        <input id="a_display" v-model="f.display_name" :class="['input', errors.display_name && 'input-error']" />
-        <p v-if="errors.display_name" class="field-error">{{ errors.display_name }}</p>
-      </div>
-      <div>
-        <label class="label" for="a_password">{{ editing === 'new' ? 'รหัสผ่าน' : 'ตั้งรหัสผ่านใหม่ (เว้นว่าง = ไม่เปลี่ยน)' }}</label>
-        <input id="a_password" v-model="f.password" type="password" autocomplete="new-password" :class="['input', errors.password && 'input-error']" />
-        <p v-if="errors.password" class="field-error">{{ errors.password }}</p>
-      </div>
-      <label v-if="editing !== 'new'" class="flex items-center gap-2 text-sm">
-        <input v-model="f.is_active" type="checkbox" class="size-4 accent-brand-700" /> เปิดใช้งาน
-      </label>
-      <p v-if="errors.is_active" class="field-error">{{ errors.is_active }}</p>
-      <button class="btn-primary w-full">บันทึก</button>
+  <Modal v-if="editing" :title="editing === 'new' ? 'เพิ่มผู้ดูแล' : 'แก้ไขผู้ดูแล'" @close="closeEdit()">
+    <form @submit.prevent="save">
+      <fieldset class="space-y-4" :disabled="saving">
+        <div>
+          <label class="label" for="a_username">ชื่อผู้ใช้</label>
+          <input id="a_username" v-model="f.username" required minlength="3" maxlength="50" :disabled="editing !== 'new'" :class="['input font-mono', errors.username && 'input-error']" autocomplete="off" />
+          <p v-if="errors.username" class="field-error">{{ errors.username }}</p>
+        </div>
+        <div>
+          <label class="label" for="a_display">ชื่อที่แสดง</label>
+          <input id="a_display" v-model="f.display_name" required maxlength="100" :class="['input', errors.display_name && 'input-error']" />
+          <p v-if="errors.display_name" class="field-error">{{ errors.display_name }}</p>
+        </div>
+        <div>
+          <label class="label" for="a_password">{{ editing === 'new' ? 'รหัสผ่าน (อย่างน้อย 8 ตัวอักษร)' : 'รหัสผ่านใหม่ (เว้นว่างเพื่อใช้รหัสเดิม)' }}</label>
+          <input id="a_password" v-model="f.password" :required="editing === 'new'" minlength="8" type="password" autocomplete="new-password" :class="['input', errors.password && 'input-error']" />
+          <p v-if="errors.password" class="field-error">{{ errors.password }}</p>
+        </div>
+        <label v-if="editing !== 'new'" class="flex items-center gap-2 text-sm">
+          <input v-model="f.is_active" :disabled="editingSelf" type="checkbox" class="size-4 accent-brand-700" /> เปิดใช้งาน
+        </label>
+        <p v-if="errors.is_active" class="field-error">{{ errors.is_active }}</p>
+        <p v-if="editingSelf" class="text-xs text-slate-600 dark:text-slate-300">บัญชีที่คุณกำลังใช้งานต้องเปิดใช้งานอยู่</p>
+        <p v-else-if="editing !== 'new' && !f.is_active" class="text-xs text-slate-600 dark:text-slate-300">เมื่อบันทึก บัญชีนี้จะเข้าใช้ระบบ Admin ไม่ได้</p>
+      </fieldset>
+      <button class="btn-primary mt-4 w-full" :disabled="saving">{{ saving ? 'กำลังบันทึก…' : 'บันทึกบัญชี' }}</button>
     </form>
   </Modal>
 </template>
